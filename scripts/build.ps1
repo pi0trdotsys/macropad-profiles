@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $root  = Split-Path -Parent $PSScriptRoot
 $cache = Join-Path $root '.cache'
 $ua    = @{ 'User-Agent' = 'macropad-profiles-build' }
+if ($env:GH_TOKEN) { $ua['Authorization'] = "Bearer $env:GH_TOKEN" }   # avoids API rate limits on CI
 New-Item -ItemType Directory -Force $cache, $OutDir | Out-Null
 
 # --- Ahk2Exe ---------------------------------------------------
@@ -31,8 +32,12 @@ $ahkDir = Join-Path $cache 'ahk2'
 $base   = Join-Path $ahkDir 'AutoHotkey64.exe'
 if (-not (Test-Path $base)) {
     Write-Host 'Downloading AutoHotkey v2 base...'
+    # GitHub releases, not autohotkey.com: the site blocks CI runners with a Cloudflare challenge.
+    $rel   = Invoke-RestMethod 'https://api.github.com/repos/AutoHotkey/AutoHotkey/releases/latest' -Headers $ua
+    $asset = $rel.assets | Where-Object { $_.name -match '^AutoHotkey_[\d.]+\.zip$' } | Select-Object -First 1
+    if (-not $asset) { throw 'No portable AutoHotkey v2 zip in the latest release.' }
     $zip = Join-Path $cache 'ahk2.zip'
-    Invoke-WebRequest 'https://www.autohotkey.com/download/ahk-v2.zip' -OutFile $zip -UseBasicParsing
+    Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing
     Expand-Archive $zip -DestinationPath $ahkDir -Force
 }
 

@@ -1,5 +1,7 @@
 #Requires AutoHotkey v2.0
-#SingleInstance Force
+; Not "Force": --selftest / --resolve must not kill a running daemon.
+; The daemon replaces older copies of itself explicitly (ReplaceOtherInstances).
+#SingleInstance Off
 Persistent
 
 ; ============================================================
@@ -434,6 +436,19 @@ BuildTray() {
     A_TrayMenu.Add("Exit", (*) => ExitApp())
 }
 
+; ---------------- ONE DAEMON AT A TIME ----------------
+ReplaceOtherInstances() {
+    DetectHiddenWindows True
+    SetTitleMatchMode 2
+    me := ProcessExist()
+    for hwnd in WinGetList(A_ScriptFullPath " ahk_class AutoHotkey") {
+        if (WinGetPID(hwnd) = me)
+            continue
+        try PostMessage(0x111, 65405, 0, , "ahk_id " hwnd)   ; ID_FILE_EXIT
+    }
+    Sleep(300)
+}
+
 ; ---------------- CONFIG WATCHER ----------------
 WatchConfig() {
     global ConfigStamp
@@ -480,6 +495,8 @@ if (A_Args.Length >= 3 && A_Args[1] = "--resolve") {
     FileAppend(Lookup(A_Args[2], A_Args[3], A_Args.Length >= 4 ? A_Args[4] : "", A_Args.Length >= 5 ? A_Args[5] : "") "`n", "*")
     ExitApp(0)
 }
+
+ReplaceOtherInstances()
 
 LongPressMs := Integer(Setting("LongPressMs", "600"))
 AutoSwitch  := SettingBool("AutoSwitch", false)
