@@ -74,6 +74,12 @@ HudSize       := 85            ; percent of the full size
 LastSound     := 0             ; tick of the last audible output (for the play / pause icon)
 AudioMeter    := 0
 AudioMeterT   := 0
+LastShow      := 0
+HudX          := ""            ; dragged position (empty = the corner from OverlayPos)
+HudY          := ""
+HudDragging   := false
+PlayAssume    := false        ; icon state right after our own play/pause press (until the audio confirms)
+PlayAssumeT   := 0
 PreviewExe    := ""
 PreviewN      := 0
 PreviewFile   := ""
@@ -495,8 +501,11 @@ FireAction(btn, action) {
     if Debug
         Toast(btn " → " SplitLabel(action)[1])
     LogAction(btn, action)
+    NoteToggle(btn)
     HudFlash(btn)
     Execute(action)
+    SetTimer(HudRefresh, -60)
+    SetTimer(HudRefresh2, -250)
 }
 
 ; last actions for the diagnostic report (the content of text: actions is never logged)
@@ -696,11 +705,11 @@ AutoCheck() {
 ; ---------------- STATE ----------------
 SaveState() {
     try FileDelete(StatePath)
-    try FileAppend(Profile "`n" (AutoSwitch ? "1" : "0") "`n" HudMode "`n" Theme "`n" AccentSource "`n" HudSize "`n", StatePath, "UTF-8-RAW")
+    try FileAppend(Profile "`n" (AutoSwitch ? "1" : "0") "`n" HudMode "`n" Theme "`n" AccentSource "`n" HudSize "`n" HudX "`n" HudY "`n", StatePath, "UTF-8-RAW")
 }
 
 LoadState() {
-    global Profile, AutoSwitch, HudMode, Theme, AccentSource, HudSize
+    global Profile, AutoSwitch, HudMode, Theme, AccentSource, HudSize, HudX, HudY
     if !FileExist(StatePath)
         return
     lines := StrSplit(FileRead(StatePath, "UTF-8"), "`n", "`r")
@@ -716,6 +725,16 @@ LoadState() {
         AccentSource := lines[5]
     if (lines.Length >= 6 && RegExMatch(lines[6], "^\d+$") && lines[6] >= 50 && lines[6] <= 150)
         HudSize := Integer(lines[6])
+    if (lines.Length >= 8 && RegExMatch(lines[7], "^-?\d+$") && RegExMatch(lines[8], "^-?\d+$")) {
+        Loop MonitorGetCount() {                        ; ignore a saved spot that is no longer on any screen
+            MonitorGet(A_Index, &ml, &mt, &mr, &mb)
+            if (lines[7] >= ml - 40 && lines[7] < mr - 40 && lines[8] >= mt - 40 && lines[8] < mb - 40) {
+                HudX := Integer(lines[7])
+                HudY := Integer(lines[8])
+                break
+            }
+        }
+    }
 }
 
 ; ---------------- TOAST (errors and debug only) ----------------
@@ -764,7 +783,12 @@ HudInit(createWindow := true) {
     GdipToken := token
     if createWindow {
         HudScale := A_ScreenDPI / 96 * HudSize / 100
-        HudGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x80000 +E0x20 +E0x08000000")
+        ; no click-through style: transparent pixels of the layered window still let clicks pass,
+        ; the panel itself can be dragged (left button) and reset (right button)
+        HudGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x80000 +E0x08000000")
+        OnMessage(0x201, HudMouse)     ; WM_LBUTTONDOWN
+        OnMessage(0x205, HudMouse)     ; WM_RBUTTONUP
+        OnMessage(0x232, HudMouse)     ; WM_EXITSIZEMOVE
         HudGui.Show("NA x-32000 y-32000 w1 h1")
         HudHwnd := HudGui.Hwnd
     }
@@ -1138,6 +1162,10 @@ HudPresent() {
     pos := StrLower(Setting("OverlayPos", "bottom-right"))
     x := InStr(pos, "left") ? l + Round(8 * s) : r - HudSW - Round(8 * s)
     y := InStr(pos, "top") ? t + Round(8 * s) : b - HudSH - Round(8 * s)
+    if (HudX != "") {
+        x := HudX
+        y := HudY
+    }
     pt := Buffer(8)
     sz := Buffer(8)
     src := Buffer(8, 0)
@@ -1148,7 +1176,7 @@ HudPresent() {
     NumPut("Int", HudSH, sz, 4)
     NumPut("UChar", Round(HudAlpha), bf, 2)
     NumPut("UChar", 1, bf, 3)
-    DllCall("UpdateLayeredWindow", "Ptr", HudHwnd, "Ptr", 0, "Ptr", pt, "Ptr", sz, "Ptr", HudHdc, "Ptr", src, "UInt", 0, "Ptr", bf, "UInt", 2)
+    DllCall("UpdateLayeredWindow", "Ptr", HudHwnd, "Ptr", 0, "Ptr", HudDragging ? 0 : pt, "Ptr", sz, "Ptr", HudHdc, "Ptr", src, "UInt", 0, "Ptr", bf, "UInt", 2)
 }
 
 HudSavePng(path) {
@@ -1161,6 +1189,43 @@ HudSavePng(path) {
     return r
 }
 
+; ---- drag the HUD with the left button; right click puts it back in its corner ----
+HudMouse(wParam, lParam, msg, hwnd) {
+    global HudDragging, HudX, HudY
+    if (hwnd != HudHwnd)
+        return
+    if (msg = 0x201) {
+        HudDragging := true
+        HudShow()
+        PostMessage(0xA1, 2, 0, , "ahk_id " hwnd)      ; WM_NCLBUTTONDOWN on HTCAPTION: the system move loop
+        return 0
+    }
+    if (msg = 0x232) {
+        HudDragging := false
+        WinGetPos(&x, &y, , , "ahk_id " hwnd)
+        HudX := x
+        HudY := y
+        SaveState()
+        HudShow()
+        return
+    }
+    if (msg = 0x205) {
+        HudX := ""
+        HudY := ""
+        SaveState()
+        HudPresent()
+        return 0
+    }
+}
+
+HudResetPos() {
+    global HudX, HudY
+    HudX := ""
+    HudY := ""
+    SaveState()
+    HudShow()
+}
+
 ; ---- HUD behaviour: show, fade, idle, flash ----
 HudShow() {
     global HudTarget
@@ -1168,15 +1233,18 @@ HudShow() {
         return
     if (!HudFullscreen && IsFullscreen())
         return
+    global LastShow
+    LastShow := A_TickCount
+    SampleAudio()                  ; fresh audio state for the play / pause icon
     HudTarget := 255
     SetTimer(HudIdleFn, -HudAutoHideMs)
     SetTimer(HudTick, 15)
-    SetTimer(HudPoll, 150)
+    SetTimer(HudPoll, 80)
 }
 
 HudIdleFn() {
     global HudTarget
-    if Shifted {                       ; keep the layer visible while the knob is held
+    if (Shifted || HudDragging) {      ; keep it visible while the knob is held or the HUD is dragged
         SetTimer(HudIdleFn, -HudAutoHideMs)
         return
     }
@@ -1250,7 +1318,21 @@ HudPoll() {
         SetTimer(HudPoll, 0)
         return
     }
-    now := CurrentVol() "|" CurrentMute() "|" IsPlaying() "|" MicMuted() "|" PadPresent
+    ; fast right after an interaction, lazy while the HUD just sits there (pinned)
+    SetTimer(HudPoll, (A_TickCount - LastShow < 4000) ? 80 : 700)
+    ; only read what the visible icons and the volume bar actually show
+    used := ""
+    for b in ["K1", "K2", "K3", "C"]
+        used .= IconFor(b) " "
+    now := PadPresent
+    if InStr(used, "playpause") {
+        SampleAudio()
+        now .= "|" IsPlaying()
+    }
+    if (InStr(used, "mute") || HasVolume())
+        now .= "|" CurrentVol() "|" CurrentMute()
+    if InStr(used, "mic")
+        now .= "|" MicMuted()
     if (now != HudLastVol) {
         HudLastVol := now
         HudRender()
@@ -1327,6 +1409,7 @@ BuildTray() {
     for sz in [70, 85, 100]
         SizeMenu.Add(sz "%", ((p, *) => SetHudSize(p)).Bind(sz))
     A_TrayMenu.Add("HUD size", SizeMenu)
+    A_TrayMenu.Add("Reset HUD position", (*) => (HudResetPos()))
     AccentMenu := Menu()
     for a in ["profile", "app", "wallpaper"]
         AccentMenu.Add(a, ((name, *) => SetAccentSource(name)).Bind(a))
@@ -1388,7 +1471,7 @@ InitIcons() {
 ; ---------- adaptive icons: they follow the real state ----------
 ; Is something audible on the default output? Sampled every 300 ms; "playing" holds for 1.5 s.
 SampleAudio() {
-    global AudioMeter, AudioMeterT, LastSound
+    global AudioMeter, AudioMeterT, LastSound, PlayAssumeT
     try {
         if (!AudioMeter || A_TickCount - AudioMeterT > 60000) {   ; the default device can change
             enum := ComObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}", "{A95664D2-9614-4F35-A746-DE8DB63617E6}")
@@ -1403,14 +1486,42 @@ SampleAudio() {
         }
         pk := 0.0
         ComCall(3, AudioMeter, "Float*", &pk)
-        if (pk > 0.001)
+        now := (pk > 0.001)
+        if now
             LastSound := A_TickCount
+        if PlayAssumeT {                       ; our own press: drop the assumption once reality agrees
+            if (now = PlayAssume) {
+                PlayAssumeT := 0
+                if !now
+                    LastSound := 0
+            } else if (A_TickCount - PlayAssumeT > 1500) {
+                PlayAssumeT := 0
+            }
+        }
     } catch {
         AudioMeter := 0
     }
 }
 
-IsPlaying() => (A_TickCount - LastSound < 1500)
+; Pressing a play/pause key flips the icon at once; the meter confirms (or corrects) it within ~0.1-1.5 s.
+IsPlaying() => PlayAssumeT ? PlayAssume : (A_TickCount - LastSound < 700)
+
+NoteToggle(btn) {
+    global PlayAssume, PlayAssumeT
+    if (IconFor(btn) = "playpause") {
+        PlayAssume := !IsPlaying()
+        PlayAssumeT := A_TickCount
+    }
+}
+
+; re-render shortly after an action: the mute / volume state has changed by then
+HudRefresh() {
+    if (HudAlpha > 1) {
+        HudRender()
+        HudPresent()
+    }
+}
+HudRefresh2() => HudRefresh()
 
 MicMuted() {
     try
@@ -2268,9 +2379,9 @@ HudInit()
 HudApplyMode()
 PadCheck()
 UpdateTray()
-SetTimer(PadCheck, 5000)
-SampleAudio()
-SetTimer(SampleAudio, 300)
+; the pad is re-checked when Windows reports a device change (and every 30 s as a safety net)
+OnMessage(0x219, (*) => SetTimer(PadCheck, -600))
+SetTimer(PadCheck, 30000)
 ConfigStamp := FileGetTime(ConfigPath, "M")
 SetTimer(WatchConfig, 2000)
 SetTimer(AutoCheck, 300)

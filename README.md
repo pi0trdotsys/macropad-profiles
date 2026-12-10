@@ -36,7 +36,7 @@ This repo flashes a neutral map once and moves all the logic to the host:
 
 - **7 profiles** with sub-**modes** (the knob press cycles them)
 - **Per-app overrides** inside a profile (Teams, Zoom and Meet get their own keys)
-- **HUD** in the corner: pad layout with live key labels, per-profile accent colour, mode ring on the knob,
+- **HUD** (drag it anywhere, right click resets) in the corner: pad layout with live key labels, per-profile accent colour, mode ring on the knob,
   press highlight, long-press progress ring, volume bar, profile dots; fades out by itself
 - **Layers:** hold the knob and the keys change (`K1.Shift`); release without pressing anything = next profile
 - **Double-tap** (`K2.Double`) and **macros** (`seq:{Esc};;wait:120;;{Esc}`)
