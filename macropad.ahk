@@ -2204,6 +2204,11 @@ BuildTray() {
     A_TrayMenu.Add("Reload", (*) => Reload())
     A_TrayMenu.Add("Exit", (*) => ExitApp())
 }
+; stdout for the command line modes (a GUI exe has none unless redirected: do not raise an error then)
+CliOut(s) {
+    try FileAppend(s, "*")
+}
+
 ; ---------- start with Windows: a shortcut in the user's Startup folder ----------
 AutostartLink() => A_Startup "\MacroPad.lnk"
 
@@ -3179,11 +3184,11 @@ ProfileOrder := ListOf(Cfg["settings"], "Order")
 InitIcons()
 
 if (A_Args.Length >= 1 && A_Args[1] = "--selftest") {
-    FileAppend("OK: " ProfileOrder.Length " profiles`n", "*")
+    CliOut("OK: " ProfileOrder.Length " profiles`n")
     ExitApp(0)
 }
 if (A_Args.Length >= 3 && A_Args[1] = "--resolve") {
-    FileAppend(SplitLabel(Lookup(A_Args[2], A_Args[3], A_Args.Length >= 4 ? A_Args[4] : "", A_Args.Length >= 5 ? A_Args[5] : ""))[1] "`n", "*")
+    CliOut(SplitLabel(Lookup(A_Args[2], A_Args[3], A_Args.Length >= 4 ? A_Args[4] : "", A_Args.Length >= 5 ? A_Args[5] : ""))[1] "`n")
     ExitApp(0)
 }
 if (A_Args.Length >= 2 && A_Args[1] = "--check-profile") {
@@ -3219,8 +3224,8 @@ if (A_Args.Length >= 2 && A_Args[1] = "--check-profile") {
     if (names.Length = 0)
         cerrs.Push("no profile section found")
     for ce in cerrs
-        FileAppend("ERROR: " ce "`n", "*")
-    FileAppend(cerrs.Length ? "" : "OK: " A_Args[2] " (" names.Length " profile)`n", "*")
+        CliOut("ERROR: " ce "`n")
+    CliOut(cerrs.Length ? "" : "OK: " A_Args[2] " (" names.Length " profile)`n")
     ExitApp(cerrs.Length ? 1 : 0)
 }
 if (A_Args.Length >= 2 && A_Args[1] = "--test") {
@@ -3235,7 +3240,7 @@ if (A_Args.Length >= 2 && A_Args[1] = "--test") {
         total += 1
         if (p.Length < 5) {
             bad += 1
-            FileAppend("BAD LINE: " tline "`n", "*")
+            CliOut("BAD LINE: " tline "`n")
             continue
         }
         pr := Trim(p[1])
@@ -3243,10 +3248,10 @@ if (A_Args.Length >= 2 && A_Args[1] = "--test") {
         want := Trim(p[5])
         if !(got == want) {
             bad += 1
-            FileAppend("FAIL " pr " " Trim(p[2]) " [" Trim(p[3]) "] " Trim(p[4]) ": got '" got "', want '" want "'`n", "*")
+            CliOut("FAIL " pr " " Trim(p[2]) " [" Trim(p[3]) "] " Trim(p[4]) ": got '" got "', want '" want "'`n")
         }
     }
-    FileAppend((bad ? "FAILED " bad " of " total : "OK: " total " mappings") "`n", "*")
+    CliOut((bad ? "FAILED " bad " of " total : "OK: " total " mappings") "`n")
     ExitApp(bad ? 1 : 0)
 }
 if (A_Args.Length >= 4 && A_Args[1] = "--render") {
