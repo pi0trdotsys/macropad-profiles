@@ -36,9 +36,16 @@ This repo flashes a neutral map once and moves all the logic to the host:
 
 - **7 profiles** with sub-**modes** (the knob press cycles them)
 - **Per-app overrides** inside a profile (Teams, Zoom and Meet get their own keys)
-- **Status overlay** in the corner: profile, mode, selected command
+- **HUD** in the corner: pad layout with live key labels, per-profile accent colour, mode ring on the knob,
+  press highlight, long-press progress ring, volume bar, profile dots; fades out by itself
 - **One text config**, `profiles.ini`: save it and it reloads, nothing to re-flash
 - **One-command install**, health-check script, optional compiled `macropad.exe`
+
+<p>
+  <img src="docs/hud-media.png" width="320" alt="HUD, Media">
+  <img src="docs/hud-claude.png" width="320" alt="HUD, Claude Code">
+  <img src="docs/hud-spotkania.png" width="320" alt="HUD, Spotkania">
+</p>
 
 ## Install
 
@@ -82,7 +89,7 @@ Long-press the knob (600 ms) for the next profile, or use the tray menu or `Ctrl
 
 ### Claude Code · slash commands
 
-In mode **Komendy** the knob scrolls through `Commands` (`/clear`, `/compact`, `/cost`, …), the overlay shows the
+In mode **Komendy** the knob scrolls through `Commands` (`/clear`, `/compact`, `/cost`, …), the HUD shows the
 selected one and key 1 types it and presses Enter. In the other modes key 1 is plain `Enter`.
 
 ### Spotkania · per-app keys
@@ -113,16 +120,19 @@ Everything lives in `profiles.ini`. The program watches the file, validates it o
 Order=Media, Edytor, Claude Code        ; profile order
 LongPressMs=600
 AutoSwitch=0                            ; follow the foreground app
-Overlay=1
+Hud=auto                                ; auto (fades out) | pinned (stays dimmed) | off
+HudAutoHideMs=2500
+HudIdleOpacity=55                       ; percent, used by "pinned"
 OverlayPos=bottom-right                 ; top-left | top-right | bottom-left | bottom-right
 
 [apps]                                  ; used when auto-switch is on
 obs64.exe=OBS
 
 [Edytor]
+Accent=#a371f7                          ; HUD colour of this profile
 Modes=Zoom, Pędzel
-C=@cycle-mode                           ; knob press switches mode
-K1=^c
+C=@cycle-mode | Mode                    ; "| Label" is the text shown on the HUD
+K1=^c | Copy
 L.Zoom=^{WheelDown}                     ; only in mode Zoom
 R.Zoom=^{WheelUp}
 K2@Photoshop.exe=^+n                    ; only in Photoshop
@@ -152,7 +162,7 @@ K2@Photoshop.exe=^+n                    ; only in Photoshop
 .\macropad.exe --resolve "Claude Code" K1 Komendy   # prints: @cmd-send
 ```
 
-The tray menu has: profile list · auto-switch · status overlay · button preview (shows every press) · edit · reload.
+The tray menu has: profile list · auto-switch · HUD (auto-hide / always visible / off) · button preview (shows every press) · edit · reload.
 
 ## Compatible pads
 
