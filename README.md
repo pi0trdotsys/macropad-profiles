@@ -36,8 +36,10 @@ This repo flashes a neutral map once and moves all the logic to the host:
 
 - **7 profiles** with sub-**modes** (the knob press cycles them)
 - **Per-app overrides** inside a profile (Teams, Zoom and Meet get their own keys)
-- **HUD** (drag it anywhere, right click resets) in the corner: pad layout with live key labels, per-profile accent colour, mode ring on the knob,
-  press highlight, long-press progress ring, volume bar, profile dots; fades out by itself
+- **HUD** in the corner: pad layout with live key labels, per-profile accent colour, mode ring on the knob, press highlight, long-press progress ring, a volume arc around the knob, profile dots. It is **clickable** (keys, knob, dots work like the pad) and **draggable** (right click resets).
+- **Dynamic-Island pill:** when idle the panel springs into a pill docked at the nearest screen edge (`HudCollapse=0` turns it off). The pill is a mini pad: profile, last action or track, the three keys, the knob with its volume ring. Expands fully on screen when you touch it
+- **Now playing** in the Media profile: title, artist and a progress bar from the Windows media session
+- Animated icon changes, muted keys pulse red, profile switches grow the name and slide the dots, first-run welcome (tray: *How it works*)
 - **Layers:** hold the knob and the keys change (`K1.Shift`); release without pressing anything = next profile
 - **Double-tap** (`K2.Double`) and **macros** (`seq:{Esc};;wait:120;;{Esc}`)
 - **Auto-switch with memory:** leave the app and the previous profile comes back
@@ -55,6 +57,10 @@ This repo flashes a neutral map once and moves all the logic to the host:
   <img src="docs/hud-media.png" width="320" alt="HUD, Media">
   <img src="docs/hud-claude.png" width="320" alt="HUD, Claude Code">
   <img src="docs/hud-spotkania.png" width="320" alt="HUD, Spotkania">
+</p>
+
+<p align="center">
+  <img src="docs/hud-pill.png" width="420" alt="The idle pill, docked to the screen edge">
 </p>
 
 ## Install
