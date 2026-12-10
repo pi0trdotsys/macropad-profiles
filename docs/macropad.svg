@@ -73,12 +73,14 @@
   <!-- Profiles -->
   <g>
     <rect class="chip" x="680" y="60" width="240" height="32" rx="8"/><text class="name" x="692" y="81">Media</text><text class="hint" x="908" y="81">vol · play · mute</text>
-    <rect class="chip" x="680" y="102" width="240" height="32" rx="8"/><text class="name" x="692" y="123">Edytor</text><text class="hint" x="908" y="123">copy · paste · undo</text>
-    <rect class="chip" x="680" y="144" width="240" height="32" rx="8"/><text class="name" x="692" y="165">Montaż</text><text class="hint" x="908" y="165">J K L · frames</text>
-    <rect class="chip" x="680" y="186" width="240" height="32" rx="8"/><text class="name" x="692" y="207">OBS</text><text class="hint" x="908" y="207">scenes · mic</text>
-    <rect class="chip" x="680" y="228" width="240" height="32" rx="8"/><text class="name" x="692" y="249">Claude Code</text><text class="hint" x="908" y="249">enter · esc · mode</text>
-    <rect class="chip" x="680" y="270" width="240" height="32" rx="8"/><text class="name" x="692" y="291">Okna</text><text class="hint" x="908" y="291">tabs · desktops</text>
+    <rect class="chip" x="680" y="98" width="240" height="32" rx="8"/><text class="name" x="692" y="119">Edytor</text><text class="hint" x="908" y="119">copy · paste · undo</text>
+    <rect class="chip" x="680" y="136" width="240" height="32" rx="8"/><text class="name" x="692" y="157">Montaż</text><text class="hint" x="908" y="157">J K L · frames</text>
+    <rect class="chip" x="680" y="174" width="240" height="32" rx="8"/><text class="name" x="692" y="195">OBS</text><text class="hint" x="908" y="195">scenes · mic</text>
+    <rect class="chip" x="680" y="212" width="240" height="32" rx="8"/><text class="name" x="692" y="233">Claude Code</text><text class="hint" x="908" y="233">enter · esc · slash cmds</text>
+    <rect class="chip" x="680" y="250" width="240" height="32" rx="8"/><text class="name" x="692" y="271">Spotkania</text><text class="hint" x="908" y="271">mute · camera · hand</text>
+    <rect class="chip" x="680" y="288" width="240" height="32" rx="8"/><text class="name" x="692" y="309">Okna</text><text class="hint" x="908" y="309">tabs · desktops</text>
   </g>
 
-  <text class="sub" x="480" y="358" style="text-anchor:middle">flash once · switch profiles in software · edit one .ahk file</text>
+  <text class="sub" x="480" y="358" style="text-anchor:middle">flash once · switch profiles in software · edit profiles.ini</text>
 </svg>
+

@@ -31,31 +31,67 @@ These pads store **one** key map in firmware, so they can't switch profiles on t
 This repo flashes a neutral map once and moves all the logic to the host:
 
 ```
- pad ──► F13…F18 ──► macropad.ahk ──► profile + active app ──► action
+ pad ──► F13…F18 ──► macropad ──► profile × mode × active app ──► action
 ```
 
-- **6 profiles**, switched by long-press on the knob, tray menu, `Ctrl+Alt+P`, or automatically by active app
-- **On-screen toast** with the current profile and mode
-- **Plain text config**: edit one `.ahk` file, reload, done. Nothing to re-flash
+- **7 profiles** with sub-**modes** (the knob press cycles them)
+- **Per-app overrides** inside a profile (Teams, Zoom and Meet get their own keys)
+- **Status overlay** in the corner: profile, mode, selected command
+- **One text config**, `profiles.ini`: save it and it reloads, nothing to re-flash
+- **One-command install**, health-check script, optional compiled `macropad.exe`
+
+## Install
+
+```powershell
+git clone https://github.com/pi0trdotsys/macropad-profiles
+cd macropad-profiles
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+It installs AutoHotkey v2 and UsbDk (winget), downloads the flashing tool, flashes the key map,
+adds autostart and starts the program. **If UsbDk was just installed, restart Windows and run it again.**
+
+| Option | Effect |
+|---|---|
+| `-Exe` | use the compiled `macropad.exe` (no AutoHotkey needed) |
+| `-SkipFlash` | don't touch UsbDk, the flashing tool or the pad |
+| `-NoAutostart` | no Startup shortcut |
+| `-Force` | overwrite your `profiles.ini` |
+| `-DryRun` | print what would happen, change nothing |
+| `-InstallDir` | default `%USERPROFILE%\MacroPad` |
+
+Check the result any time:
+
+```powershell
+powershell -File .\scripts\doctor.ps1
+```
 
 ## Profiles
 
 | Profile | Keys 1 / 2 / 3 | Knob ↺ / ↻ | Knob press |
 |---|---|---|---|
 | `Media` | prev · play/pause · next | volume − / + | mute |
-| `Edytor` | copy · paste · undo | per mode | cycle mode: zoom · brush size · timeline |
-| `Montaż` | `J` · `K` · `L` | frame ◂ / ▸ | toggle frame ↔ edit-point jumps |
-| `OBS` | scene 1 · 2 · 3 | prev / next scene | mute mic |
-| `Claude Code` | `Enter` · `Esc` · `Shift+Tab` | `↑` / `↓` | `Ctrl+O` |
+| `Edytor` | copy · paste · undo | by mode: zoom · brush size · timeline | next mode |
+| `Montaż` | `J` · `K` · `L` | by mode: frame ◂ ▸ · edit point ▴ ▾ | next mode |
+| `OBS` | scene 1 · 2 · 3 | previous / next scene | mute mic |
+| `Claude Code` | `Enter` · `Esc` · `Shift+Tab` | by mode: `↑ ↓` · `PgUp PgDn` · slash commands | next mode |
+| `Spotkania` | mute · camera · raise hand | volume − / + | mute (Teams / Zoom: share screen) |
 | `Okna` | prev tab · next tab · show desktop | virtual desktop ◂ / ▸ | Task View |
 
-> Profile names are kept in Polish as in the source. Rename them freely in `macropad.ahk`.
+Long-press the knob (600 ms) for the next profile, or use the tray menu or `Ctrl+Alt+P`.
 
-### Auto-switching
+### Claude Code · slash commands
 
-Off by default, so the profile only changes when you change it. Turn it on from the tray menu; the choice and the last profile are remembered in `macropad.ini`.
-`AppRules` maps a process name to a profile, e.g. `Resolve.exe → Montaż`, `obs64.exe → OBS`.
-A manual switch holds until the active app changes again.
+In mode **Komendy** the knob scrolls through `Commands` (`/clear`, `/compact`, `/cost`, …), the overlay shows the
+selected one and key 1 types it and presses Enter. In the other modes key 1 is plain `Enter`.
+
+### Spotkania · per-app keys
+
+| App | Mute | Camera | Raise hand | Knob press |
+|---|---|---|---|---|
+| Teams (`ms-teams.exe`, `Teams.exe`) | `Ctrl+Shift+M` | `Ctrl+Shift+O` | `Ctrl+Shift+K` | share `Ctrl+Shift+E` |
+| Zoom | `Alt+A` | `Alt+V` | `Alt+Y` | share `Alt+S` |
+| anything else (Meet in a browser) | `Ctrl+D` | `Ctrl+E` | `Ctrl+Alt+H` | mute system |
 
 ### OBS hotkeys
 
@@ -67,52 +103,120 @@ Assign these global hotkeys in *OBS → Settings → Hotkeys*:
 | `Ctrl+Alt+Shift+4` / `5` | previous / next scene |
 | `Ctrl+Alt+Shift+0` | mute / unmute mic |
 
-## Setup
+## Configuration
 
-1. **Install AutoHotkey v2**
-   ```powershell
-   winget install AutoHotkey.AutoHotkey
-   ```
-2. **Install UsbDk** (the flashing tool talks to the pad through it, *not* WinUSB)
-   ```powershell
-   winget install daynix.UsbDk
-   ```
-   Restart Windows afterwards.
-3. **Flash the key map** once with [`ch57x-keyboard-tool`](https://github.com/kriomant/ch57x-keyboard-tool)
-   ```powershell
-   Get-Content .\ch57x-config.yaml -Raw | .\ch57x-keyboard-tool.exe upload
-   ```
-4. **Run the daemon**
-   ```powershell
-   & "$env:LOCALAPPDATA\Programs\AutoHotkey\v2\AutoHotkey64.exe" .\macropad.ahk
-   ```
-   Put a shortcut to it in `shell:startup` to launch on login.
+Everything lives in `profiles.ini`. The program watches the file, validates it on save, and ignores a broken file
+(with a toast) instead of crashing.
 
-## Config
+```ini
+[settings]
+Order=Media, Edytor, Claude Code        ; profile order
+LongPressMs=600
+AutoSwitch=0                            ; follow the foreground app
+Overlay=1
+OverlayPos=bottom-right                 ; top-left | top-right | bottom-left | bottom-right
 
-`macropad.ahk` top section:
+[apps]                                  ; used when auto-switch is on
+obs64.exe=OBS
 
-| Setting | Default | Meaning |
+[Edytor]
+Modes=Zoom, Pędzel
+C=@cycle-mode                           ; knob press switches mode
+K1=^c
+L.Zoom=^{WheelDown}                     ; only in mode Zoom
+R.Zoom=^{WheelUp}
+K2@Photoshop.exe=^+n                    ; only in Photoshop
+```
+
+**Buttons:** `K1 K2 K3` keys · `L R` knob left / right · `C` knob press.
+
+**Actions**
+
+| Value | Meaning |
+|---|---|
+| `^c`, `{Enter}`, `+{Tab}` | AutoHotkey [`Send`](https://www.autohotkey.com/docs/v2/lib/Send.htm) syntax |
+| `send:KEYS` | same, explicit |
+| `text:hello` | type literal text |
+| `run:C:\path\app.exe` | open a program, file or URL |
+| `@cycle-mode` | next mode of the profile |
+| `@next-profile` | next profile |
+| `@cmd-prev` `@cmd-next` `@cmd-send` | pick / type a command from `Commands` (with `CommandMode`) |
+| `-` | do nothing |
+
+**Specificity:** `K1.Mode@app.exe` › `K1@app.exe` › `K1.Mode` › `K1`. The most specific match wins.
+
+**Check a file or a single button** (also what CI runs):
+
+```powershell
+.\macropad.exe --selftest                       # validate profiles.ini, exit 0 / 1
+.\macropad.exe --resolve "Claude Code" K1 Komendy   # prints: @cmd-send
+```
+
+The tray menu has: profile list · auto-switch · status overlay · button preview (shows every press) · edit · reload.
+
+## Compatible pads
+
+The flashing tool ([`ch57x-keyboard-tool`](https://github.com/kriomant/ch57x-keyboard-tool)) supports these USB IDs.
+
+| USB ID | Pad | Status |
 |---|---|---|
-| `LongPressMs` | `600` | knob press length that switches profile |
-| `AutoSwitch` | `false` | switch profile by active app (toggle in the tray menu, remembered) |
-| `Debug` | `false` | toast every pressed button (also in the tray menu) |
-| `AppRules` | see file | `[process.exe, profile]` pairs |
+| `1189:8890` | 3 keys + rotary knob (CH552) | **tested** with this repo |
+| `1189:8840` | CH57x family | flashing supported, untested here |
+| `1189:8842` | CH57x family | flashing supported, untested here |
 
-Adding a profile is one `Actions["Name"] := Map(...)` block plus its name in `ProfileOrder`.
+Pads with more keys or knobs need a different layout in `ch57x-config.yaml` (`rows`, `columns`, `knobs`) and
+extra buttons in the daemon. `scripts/doctor.ps1` prints the ID of the pad it finds.
+
+## Manual setup
+
+If you'd rather not use the installer:
+
+1. `winget install AutoHotkey.AutoHotkey`
+2. `winget install daynix.UsbDk`, then **restart Windows**
+3. Flash once: `Get-Content .\ch57x-config.yaml -Raw | .\ch57x-keyboard-tool.exe upload`
+4. Run `macropad.ahk` (or `macropad.exe`); put a shortcut to it in `shell:startup` to launch on login
 
 ## Troubleshooting
 
-- **`find USB device / Entity not found`**: UsbDk is missing or not active yet. Install it and restart.
-- **`Several compatible devices are found`**: UsbDk lists each USB interface as a device. If the tool still picks none, retry after a clean restart. Don't force WinUSB on the pad's interfaces (via Zadig); it makes the flash hang.
-- **Hung `ch57x-keyboard-tool.exe`** that won't die: replug the pad, or restart.
-- **Long-press does nothing**: the firmware may report press and release at once. Use the tray menu or `Ctrl+Alt+P` instead.
+Run `scripts\doctor.ps1` first; it checks the items below.
+
+- **`find USB device / Entity not found`**: UsbDk is missing or not active yet. Install it and restart Windows.
+- **`CH57x keyboard device not found`**: UsbDk is installed but has not picked the pad up. Replug the pad; if that
+  doesn't help, restart.
+- **`Several compatible devices are found`**: UsbDk lists every USB interface as a device. Retry after a clean
+  restart; if it persists, pass `--address` with one of the listed addresses.
+- **Flashing tool hangs and won't exit**: replug the pad or restart. The installer uses a 25 s time limit so it
+  can't hang forever.
+- **Pad flashed but nothing happens**: turn on *Button preview* in the tray menu. If no button names show up,
+  the key map was not flashed.
+- **Two copies of the program** fight over the keys and look like random profile changes. `doctor.ps1` counts them.
+- **Long-press does nothing**: the firmware may report press and release at once. Use the tray menu or
+  `Ctrl+Alt+P`.
+- **Unexpected profile changes**: auto-switch is off by default; check it isn't enabled in the tray menu.
+
+## Build
+
+```powershell
+.\scripts\build.ps1        # downloads Ahk2Exe + AutoHotkey v2 base, writes dist\macropad.exe
+```
+
+CI (`.github/workflows/ci.yml`) parses the scripts, builds the exe, runs `--selftest` on it, validates the pad key
+map with the flashing tool, and on a `v*` tag attaches `macropad.exe`, `macropad.ahk`, `profiles.ini`,
+`ch57x-config.yaml` and the scripts to the release.
+
+> Compiled AutoHotkey programs are sometimes flagged by antivirus heuristics. Build it yourself or use the `.ahk`.
 
 ## Files
 
 ```
-macropad.ahk        profiles + daemon
-ch57x-config.yaml   firmware key map (F13–F18)
+macropad.ahk           daemon
+profiles.ini           profiles and actions (edit this)
+ch57x-config.yaml      firmware key map (F13–F18)
+scripts/install.ps1    one-command installer
+scripts/doctor.ps1     health check
+scripts/build.ps1      compile macropad.exe
+.github/workflows/     CI + release assets
+docs/macropad.svg      diagram
 ```
 
 ## License

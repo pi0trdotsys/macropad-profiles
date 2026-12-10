@@ -1,2 +1,4 @@
-macropad.ini
+state.txt
+dist/
+.cache/
 
