@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>macropad-profiles · profile gallery</title>
+<meta name="description" content="Profiles for the cheap 3-key + knob CH552 macro pad. Download one and import it from the tray menu.">
+<style>
+  :root { color-scheme: dark; --bg:#0d1117; --panel:#11151b; --line:#232a33; --ink:#e6edf3; --muted:#8b949e; --acc:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:56px 20px 80px; }
+  h1 { font-size:34px; margin:0 0 6px; letter-spacing:-.02em; }
+  h1 span { color:var(--acc); }
+  p.lead { color:var(--muted); margin:0 0 28px; max-width:640px; }
+  code, pre { font-family:Consolas,"Cascadia Mono",monospace; }
+  pre { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow:auto; font-size:14px; }
+  .shots { display:flex; gap:12px; flex-wrap:wrap; margin:0 0 36px; }
+  .shots img { width:calc(33% - 8px); min-width:240px; border-radius:14px; border:1px solid var(--line); flex:1; }
+  h2 { font-size:18px; margin:40px 0 14px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.08em; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:14px; }
+  .card { --c:var(--acc); background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:18px; position:relative; overflow:hidden; }
+  .card::before { content:""; position:absolute; inset:0 0 auto 0; height:3px; background:var(--c); }
+  .card h3 { margin:4px 0 4px; font-size:19px; display:flex; align-items:center; gap:10px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--c); box-shadow:0 0 0 4px color-mix(in srgb, var(--c) 25%, transparent); }
+  .card p { color:var(--muted); margin:0 0 12px; font-size:14px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin:0 0 14px; }
+  td { padding:3px 0; border-top:1px solid var(--line); }
+  td:first-child { color:var(--muted); width:52px; font-family:Consolas,monospace; }
+  a.btn { display:inline-block; background:var(--c); color:#0b0f14; font-weight:600; text-decoration:none; padding:7px 14px; border-radius:999px; font-size:14px; }
+  footer { margin-top:56px; color:var(--muted); font-size:14px; }
+  footer a { color:var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <h1>macropad<span>-profiles</span></h1>
+  <p class="lead">Profiles for the cheap 3-key + knob macro pad (CH552, USB <code>1189:8890</code>). Download one, then
+  tray icon → <b>Import profile…</b>. It is validated before it is added to your <code>profiles.ini</code>.</p>
+
+  <pre>irm https://raw.githubusercontent.com/pi0trdotsys/macropad-profiles/main/scripts/install.ps1 | iex</pre>
+
+  <div class="shots">
+    <img src="hud-media.png" alt="HUD, Media">
+    <img src="hud-claude.png" alt="HUD, Claude Code">
+    <img src="hud-spotkania.png" alt="HUD, Spotkania">
+  </div>
+
+  <h2>Profile gallery</h2>
+  <div class="grid" id="grid"></div>
+
+  <footer>
+    Made a profile you like? Export it from the tray (<b>Export current profile…</b>) and open a pull request adding
+    it to <code>docs/gallery/</code> on <a href="https://github.com/pi0trdotsys/macropad-profiles">GitHub</a>.
+  </footer>
+</main>
+<script>
+const BTN = ["K1","K2","K3","L","R","C"];
+const NAMES = {K1:"Key 1",K2:"Key 2",K3:"Key 3",L:"Knob ←",R:"Knob →",C:"Knob press"};
+
+function parse(text) {
+  const out = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const i = line.indexOf("=");
+    if (!line || line[0] === ";" || line[0] === "[" || i < 0) continue;
+    out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return out;
+}
+function label(v) {
+  if (!v) return "";
+  const p = v.lastIndexOf(" | ");
+  let t = p >= 0 ? v.slice(p + 3) : v.split("|")[0];
+  return t.replace(/^\[\w+\]\s*/, "");
+}
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === "text" ? e.textContent = v : e.setAttribute(k, v);
+  kids.forEach(k => e.append(k));
+  return e;
+}
+async function main() {
+  const list = await (await fetch("gallery/index.json")).json();
+  const grid = document.getElementById("grid");
+  for (const p of list) {
+    const card = el("div", { class: "card", style: "--c:" + p.accent });
+    card.append(el("h3", {}, el("span", { class: "dot" }), p.name), el("p", { text: p.about }));
+    try {
+      const keys = parse(await (await fetch("gallery/" + p.file)).text());
+      const t = el("table");
+      for (const b of BTN) if (keys[b]) t.append(el("tr", {}, el("td", { text: NAMES[b] }), el("td", { text: label(keys[b]) })));
+      card.append(t);
+    } catch (e) {}
+    card.append(el("a", { class: "btn", href: "gallery/" + p.file, download: p.file, text: "Download" }));
+    grid.append(card);
+  }
+}
+main();
+</script>
+</body>
+</html>

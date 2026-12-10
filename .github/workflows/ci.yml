@@ -32,6 +32,20 @@ jobs:
         shell: pwsh
         run: ./scripts/build.ps1
 
+      - name: Sign macropad.exe (only when a certificate is configured)
+        shell: pwsh
+        env:
+          SIGN_CERT_BASE64: ${{ secrets.SIGN_CERT_BASE64 }}
+          SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: |
+          if (-not $env:SIGN_CERT_BASE64) { Write-Host 'No signing certificate configured: skipping.'; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_CERT_BASE64))
+          $st = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          & $st sign /f $pfx /p $env:SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist/macropad.exe
+          if ($LASTEXITCODE -ne 0) { throw 'signing failed' }
+          Remove-Item $pfx
+
       - name: Validate profiles.ini with the compiled exe
         shell: pwsh
         run: |
@@ -49,6 +63,17 @@ jobs:
             -RedirectStandardOutput $o -RedirectStandardError $e
           Get-Content $o, $e -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "mapping tests failed (exit $($p.ExitCode))" }
+
+      - name: Check the gallery profiles
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem docs/gallery/*.ini) {
+            $o = "$env:RUNNER_TEMP/g-out.txt"; $e = "$env:RUNNER_TEMP/g-err.txt"
+            $p = Start-Process ./dist/macropad.exe -ArgumentList '--check-profile', $f.FullName -Wait -PassThru `
+              -RedirectStandardOutput $o -RedirectStandardError $e
+            Get-Content $o, $e -ErrorAction SilentlyContinue
+            if ($p.ExitCode -ne 0) { throw "$($f.Name) is not a valid profile" }
+          }
 
       - name: Validate the pad key map
         shell: pwsh
@@ -85,6 +110,8 @@ jobs:
           $tag = '${{ github.ref_name }}'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) { gh release create $tag --title $tag --generate-notes }
+          ./scripts/winget-manifest.ps1 -Version $tag -Exe dist/macropad.exe -OutDir winget
+          Compress-Archive winget/* winget-manifests.zip -Force
           gh release upload $tag `
             dist/macropad.exe macropad.ahk profiles.ini ch57x-config.yaml `
-            scripts/install.ps1 scripts/doctor.ps1 --clobber
+            scripts/install.ps1 scripts/doctor.ps1 winget-manifests.zip --clobber

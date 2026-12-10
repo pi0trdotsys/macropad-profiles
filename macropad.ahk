@@ -16,8 +16,11 @@ Persistent
 ;    --render Profile Mode Out.png [Btn] render the HUD to a PNG (Mode "-" = none)
 ; ============================================================
 
-ConfigPath := A_ScriptDir "\profiles.ini"
-StatePath  := A_ScriptDir "\state.txt"
+; Next to the program when profiles.ini is there (install.ps1, zip); otherwise in %APPDATA%\MacroPad
+; (a lone macropad.exe, e.g. from winget, creates its own copy of the default profiles).
+DataDir    := FileExist(A_ScriptDir "\profiles.ini") ? A_ScriptDir : A_AppData "\MacroPad"
+ConfigPath := DataDir "\profiles.ini"
+StatePath  := DataDir "\state.txt"
 Buttons    := ["K1", "K2", "K3", "L", "R", "C"]
 Builtins   := ["cycle-mode", "next-profile", "cmd-next", "cmd-prev", "cmd-send"]
 PhysKeys   := Map("F13", "K1", "F14", "K2", "F15", "K3",
@@ -52,6 +55,27 @@ ReservedModes := ["Shift", "Double"]
 IgnoreExes    := ["explorer.exe", "ShellExperienceHost.exe", "SearchHost.exe", "StartMenuExperienceHost.exe",
                   "LockApp.exe", "AutoHotkey64.exe", "AutoHotkey32.exe", "macropad.exe"]
 ThemeMenu     := ""
+AccentMenu    := ""
+AccentSource  := "profile"     ; profile | app | wallpaper
+AccentCache   := Map()
+PadVidPid     := "VID_1189&PID_8890"
+PadPresent    := -1            ; -1 unknown, 0 not found, 1 connected
+PadWmi        := ""
+TrayHicon     := 0
+ActionLog     := []
+Holding       := Map()
+RepeatDelay   := 400
+RepeatMs      := 80
+KnobLast      := Map()
+KnobRapid     := Map()
+KnobAcc       := Map()
+PreviewExe    := ""
+PreviewN      := 0
+PreviewFile   := ""
+SGapp := "", SGpic := ""
+RG := ""
+Icons := Map()
+Icons.CaseSense := "Off"
 SG := "", SGp := "", SGl := "", SGacc := "", SGlv := "", SGact := "", SGlbl := ""
 
 ; HUD state
@@ -166,6 +190,9 @@ Validate(c) {
     if (c.Has("settings") && c["settings"].Has("Theme")
         && !HasValue(["dark", "light", "glass", "compact"], c["settings"]["Theme"]))
         errs.Push("[settings] Theme must be dark, light, glass or compact")
+    if (c.Has("settings") && c["settings"].Has("AccentSource")
+        && !HasValue(["profile", "app", "wallpaper"], c["settings"]["AccentSource"]))
+        errs.Push("[settings] AccentSource must be profile, app or wallpaper")
 
     for name in order {
         if !c.Has(name) {
@@ -183,6 +210,22 @@ Validate(c) {
                     errs.Push("[" name "] Accent must look like #58a6ff")
                 continue
             }
+            if (key = "Repeat") {
+                for b in ListOf(sec, "Repeat")
+                    if !HasValue(Buttons, b)
+                        errs.Push("[" name "] Repeat lists unknown button '" b "'")
+                continue
+            }
+            if (key = "KnobDiv" && !RegExMatch(val, "^[1-9]\d*$")) {
+                errs.Push("[" name "] KnobDiv must be a whole number >= 1")
+                continue
+            }
+            if (key = "KnobAccel" && !RegExMatch(val, "^[01]$")) {
+                errs.Push("[" name "] KnobAccel must be 0 or 1")
+                continue
+            }
+            if (key = "KnobDiv" || key = "KnobAccel")
+                continue
             parts := SplitKey(key)
             if !HasValue(Buttons, parts[1]) {
                 errs.Push("[" name "] unknown button in '" key "' (use K1 K2 K3 L R C)")
@@ -232,6 +275,11 @@ SettingBool(name, default) {
 }
 
 AccentOf(profile) {
+    if (profile = Profile && AccentSource != "profile" && GdipToken) {
+        dyn := (AccentSource = "app") ? AppAccent() : WallAccent()
+        if (dyn >= 0)
+            return dyn
+    }
     sec := Cfg[profile]
     if (sec.Has("Accent") && RegExMatch(sec["Accent"], "i)^#?([0-9a-f]{6})$", &m))
         return Integer("0x" m[1])
@@ -297,6 +345,8 @@ SendCommand() {
 
 ; ---------------- ACTIONS ----------------
 ActiveExe() {
+    if (PreviewExe != "")
+        return PreviewExe
     try
         return WinGetProcessName("A")
     catch
@@ -375,10 +425,23 @@ AutoLabel(action) {
     return PrettyKeys(action)
 }
 
-LabelFor(btn) {
+LabelRaw(btn) {
     parts := SplitLabel(Lookup(Profile, btn, CurrentMode(Profile), ActiveExe()))
     lbl := (parts[2] != "") ? parts[2] : AutoLabel(parts[1])
     return StrReplace(lbl, "{cmd}", CurrentCommand())
+}
+
+; Label text without a leading "[icon]" tag.
+LabelFor(btn) {
+    raw := LabelRaw(btn)
+    return RegExMatch(raw, "^\[(\w+)\]\s*(.*)$", &m) ? m[2] : raw
+}
+
+; Name of the built-in vector icon given as "[mic] Mute" ("" if none or unknown).
+IconFor(btn) {
+    if (RegExMatch(LabelRaw(btn), "^\[(\w+)\]", &m) && Icons.Has(m[1]))
+        return m[1]
+    return ""
 }
 
 HasVolume() {
@@ -423,8 +486,48 @@ Execute(raw) {
 FireAction(btn, action) {
     if Debug
         Toast(btn " → " SplitLabel(action)[1])
+    LogAction(btn, action)
     HudFlash(btn)
     Execute(action)
+}
+
+; last actions for the diagnostic report (the content of text: actions is never logged)
+LogAction(btn, action) {
+    act := SplitLabel(action)[1]
+    if (SubStr(act, 1, 5) = "text:")
+        act := "text:…"
+    ActionLog.Push(FormatTime(, "HH:mm:ss") "  " Profile "/" CurrentMode(Profile) "  " btn "  [" ActiveExe() "]  " act)
+    if (ActionLog.Length > 30)
+        ActionLog.RemoveAt(1)
+}
+
+ProfSetting(name, default) {
+    if (Cfg.Has(Profile) && Cfg[Profile].Has(name))
+        return Cfg[Profile][name]
+    return Setting(name, default)
+}
+
+; Knob tick: optional sensitivity (KnobDiv = ticks per action) and acceleration (KnobAccel=1).
+KnobFire(btn) {
+    div := Max(1, Integer(ProfSetting("KnobDiv", "1")))
+    accel := (ProfSetting("KnobAccel", "0") = "1")
+    maxN := Max(1, Integer(Setting("KnobAccelMax", "4")))
+    now := A_TickCount
+    gap := now - (KnobLast.Has(btn) ? KnobLast[btn] : 0)
+    KnobLast[btn] := now
+    KnobAcc[btn = "L" ? "R" : "L"] := 0            ; a direction change restarts the count
+    KnobRapid[btn] := (gap < 110) ? (KnobRapid.Has(btn) ? KnobRapid[btn] : 0) + 1 : 0
+    KnobAcc[btn] := (KnobAcc.Has(btn) ? KnobAcc[btn] : 0) + 1
+    if (KnobAcc[btn] < div)
+        return
+    KnobAcc[btn] := 0
+    action := Lookup(Profile, btn, CurrentMode(Profile), ActiveExe())
+    FireAction(btn, action)
+    act := SplitLabel(action)[1]
+    if (accel && SubStr(act, 1, 1) != "@" && SubStr(act, 1, 4) != "seq:") {
+        Loop Min(maxN, 1 + KnobRapid[btn] // 3) - 1
+            Execute(action)
+    }
 }
 
 FireSingle(btn) {
@@ -445,6 +548,10 @@ Press(btn) {
     global ShiftUsed
     if Shifted
         ShiftUsed := true
+    if (btn = "L" || btn = "R") {
+        KnobFire(btn)
+        return
+    }
     dbl := (Shifted || !HasValue(["K1", "K2", "K3"], btn)) ? "" : DoubleOf(btn)
     if (dbl = "") {
         FireAction(btn, Lookup(Profile, btn, CurrentMode(Profile), ActiveExe()))
@@ -502,7 +609,34 @@ OnPress(physKey, btn, *) {
         }
         HudProgress(0)
     }
+    if (btn != "L" && btn != "R" && HasValue(ListOf(Cfg[Profile], "Repeat"), btn)) {
+        RepeatLoop(physKey, btn)
+        return
+    }
     Press(btn)
+}
+
+; "Repeat=K1,K2" in a profile: the action repeats while the key is held.
+RepeatLoop(physKey, btn) {
+    if (Holding.Has(btn) && Holding[btn])
+        return                                   ; typematic repeats of the held key
+    Holding[btn] := true
+    Critical
+    upAtStart := KeyUpCount[physKey]
+    Critical "Off"
+    Press(btn)
+    t0 := A_TickCount
+    last := t0
+    delay := RepeatDelay
+    while (KeyUpCount[physKey] = upAtStart && A_TickCount - t0 < 30000) {
+        if (A_TickCount - last >= delay) {
+            Press(btn)
+            last := A_TickCount
+            delay := RepeatMs
+        }
+        Sleep(15)
+    }
+    Holding[btn] := false
 }
 
 ; ---------------- PROFILES ----------------
@@ -554,11 +688,11 @@ AutoCheck() {
 ; ---------------- STATE ----------------
 SaveState() {
     try FileDelete(StatePath)
-    try FileAppend(Profile "`n" (AutoSwitch ? "1" : "0") "`n" HudMode "`n" Theme "`n", StatePath, "UTF-8-RAW")
+    try FileAppend(Profile "`n" (AutoSwitch ? "1" : "0") "`n" HudMode "`n" Theme "`n" AccentSource "`n", StatePath, "UTF-8-RAW")
 }
 
 LoadState() {
-    global Profile, AutoSwitch, HudMode, Theme
+    global Profile, AutoSwitch, HudMode, Theme, AccentSource
     if !FileExist(StatePath)
         return
     lines := StrSplit(FileRead(StatePath, "UTF-8"), "`n", "`r")
@@ -570,6 +704,8 @@ LoadState() {
         HudMode := lines[3]
     if (lines.Length >= 4 && HasValue(["dark", "light", "glass", "compact"], lines[4]))
         Theme := lines[4]
+    if (lines.Length >= 5 && HasValue(["profile", "app", "wallpaper"], lines[5]))
+        AccentSource := lines[5]
 }
 
 ; ---------------- TOAST (errors and debug only) ----------------
@@ -676,6 +812,7 @@ GPen(argb, width) {
     DllCall("gdiplus\GdipCreatePen1", "UInt", argb, "Float", width, "Int", 2, "Ptr*", &p)
     DllCall("gdiplus\GdipSetPenStartCap", "Ptr", p, "Int", 2)
     DllCall("gdiplus\GdipSetPenEndCap", "Ptr", p, "Int", 2)
+    DllCall("gdiplus\GdipSetPenLineJoin", "Ptr", p, "Int", 2)
     return p
 }
 
@@ -892,7 +1029,14 @@ HudRender() {
         FillRound(Col(0xFF, Lerp(keyBg, accent, f * 0.9)), kx, yb, 78 * s, 68 * s, 12 * s)
         StrokeRound(Col(0x30, Lerp(white, accent, f)), 1.1 * s, kx, yb, 78 * s, 68 * s, 12 * s)
         GText(A_Index, kx + 9 * s, yb + 5 * s, 16 * s, 14 * s, 10 * s, Col(0xB0, Lerp(muted, white, f)), 0, 0, 1)
-        GText(LabelFor(btn), kx + 4 * s, yb + 17 * s, 70 * s, 46 * s, 12.5 * s, Col(0xFF, Lerp(ink, 0x0B0F14, f * 0.85)), 0, 1, 1)
+        keyInk := Col(0xFF, Lerp(ink, 0x0B0F14, f * 0.85))
+        ic := IconFor(btn)
+        if (ic != "") {
+            DrawIcon(ic, kx + 39 * s, yb + 28 * s, 26 * s, keyInk)
+            GText(LabelFor(btn), kx + 4 * s, yb + 44 * s, 70 * s, 20 * s, 11 * s, keyInk, 0, 1, 1)
+        } else {
+            GText(LabelFor(btn), kx + 4 * s, yb + 17 * s, 70 * s, 46 * s, 12.5 * s, keyInk, 0, 1, 1)
+        }
     }
 
     ; knob: mode ring, body, pointer, press label, long-press progress
@@ -919,7 +1063,12 @@ HudRender() {
     StrokeCircle(Col(0x34, Lerp(white, accent, fc)), 1.2 * s, kcx, kcy, 27 * s)
     rad := (-90 + KnobAng) * 0.0174533
     FillCircle(Col(0xFF, Lerp(accent, white, 0.25)), kcx + 20 * s * Cos(rad), kcy + 20 * s * Sin(rad), 3 * s)
-    GText(LabelFor("C"), kcx - 21 * s, kcy - 9 * s, 42 * s, 18 * s, 10.5 * s, Col(0xFF, Lerp(ink, 0x0B0F14, fc * 0.85)), 0, 1, 1)
+    knobInk := Col(0xFF, Lerp(ink, 0x0B0F14, fc * 0.85))
+    kic := IconFor("C")
+    if (kic != "")
+        DrawIcon(kic, kcx, kcy, 20 * s, knobInk)
+    else
+        GText(LabelFor("C"), kcx - 21 * s, kcy - 9 * s, 42 * s, 18 * s, 10.5 * s, knobInk, 0, 1, 1)
     if (LongProg > 0)
         StrokeArc(Col(0xFF, white), 3.2 * s, kcx, kcy, 43 * s, -90, LongProg * 360)
 
@@ -1122,6 +1271,8 @@ SetCheck(menuObj, item, on) {
 }
 
 UpdateTray() {
+    if !IsObject(HudMenu)          ; tray not built yet
+        return
     for n in ProfileOrder
         A_TrayMenu.Uncheck(n)
     A_TrayMenu.Check(Profile)
@@ -1132,11 +1283,14 @@ UpdateTray() {
     SetCheck(HudMenu, "Off", HudMode = "off")
     for t in ["dark", "light", "glass", "compact"]
         SetCheck(ThemeMenu, t, Theme = t)
-    A_IconTip := "MacroPad: " Profile
+    for a in ["profile", "app", "wallpaper"]
+        SetCheck(AccentMenu, a, AccentSource = a)
+    A_IconTip := "MacroPad: " Profile (PadPresent = 0 ? " (pad not found)" : "")
+    TrayIcon()
 }
 
 BuildTray() {
-    global HudMenu, ThemeMenu
+    global HudMenu, ThemeMenu, AccentMenu
     A_TrayMenu.Delete()
     for n in ProfileOrder
         A_TrayMenu.Add(n, ((name, *) => SetProfile(name)).Bind(n))
@@ -1150,12 +1304,18 @@ BuildTray() {
     for t in ["dark", "light", "glass", "compact"]
         ThemeMenu.Add(t, ((name, *) => SetTheme(name)).Bind(t))
     A_TrayMenu.Add("Theme", ThemeMenu)
+    AccentMenu := Menu()
+    for a in ["profile", "app", "wallpaper"]
+        AccentMenu.Add(a, ((name, *) => SetAccentSource(name)).Bind(a))
+    A_TrayMenu.Add("Accent colour from", AccentMenu)
     A_TrayMenu.Add("Auto-switch by app", ToggleAuto)
     A_TrayMenu.Add("Button preview (debug)", ToggleDebug)
     A_TrayMenu.Add()
     A_TrayMenu.Add("Settings…", ShowSettings)
     A_TrayMenu.Add("Export current profile…", ExportProfile)
     A_TrayMenu.Add("Import profile…", ImportProfile)
+    A_TrayMenu.Add("Flash pad…", FlashPad)
+    A_TrayMenu.Add("Diagnostic report…", ShowReport)
     A_TrayMenu.Add("Check for updates", CheckUpdate)
     A_TrayMenu.Add("Edit profiles.ini", (*) => Run('notepad.exe "' ConfigPath '"'))
     A_TrayMenu.Add("Reload", (*) => Reload())
@@ -1168,6 +1328,277 @@ SetTheme(t) {
     SaveState()
     UpdateTray()
     HudShow()
+}
+
+SetAccentSource(src) {
+    global AccentSource
+    AccentSource := src
+    SaveState()
+    UpdateTray()
+    HudShow()
+}
+
+; ---------- vector icons for keys: label "[mic] Mute" ----------
+; primitives in a 24x24 box: L line, P filled polygon, R round-rect outline, A arc, C filled circle
+InitIcons() {
+    spk := ["P", 3, 9, 8, 9, 13, 5, 13, 19, 8, 15, 3, 15]
+    Icons["mic"] := [["R", 9, 3, 6, 11, 3], ["A", 12, 11, 7, 0, 180], ["L", 12, 18, 12, 21], ["L", 9, 21, 15, 21]]
+    Icons["cam"] := [["R", 2, 6, 14, 12, 3], ["P", 17, 10, 22, 7, 22, 17, 17, 14]]
+    Icons["hand"] := [["R", 7, 11, 10, 10, 4], ["L", 9, 11, 9, 5], ["L", 12, 11, 12, 3], ["L", 15, 11, 15, 5], ["L", 7, 15, 4, 12]]
+    Icons["prev"] := [["L", 6, 5, 6, 19], ["P", 19, 5, 9, 12, 19, 19]]
+    Icons["next"] := [["L", 18, 5, 18, 19], ["P", 5, 5, 15, 12, 5, 19]]
+    Icons["play"] := [["P", 7, 4, 7, 20, 19, 12]]
+    Icons["playpause"] := [["P", 3, 5, 3, 19, 12, 12], ["L", 16, 6, 16, 18], ["L", 21, 6, 21, 18]]
+    Icons["pause"] := [["L", 8, 5, 8, 19], ["L", 16, 5, 16, 19]]
+    Icons["mute"] := [spk, ["L", 16, 9, 22, 15], ["L", 22, 9, 16, 15]]
+    Icons["volup"] := [spk, ["A", 13, 12, 5, -50, 100], ["A", 13, 12, 9, -50, 100]]
+    Icons["voldown"] := [spk, ["A", 13, 12, 5, -50, 100]]
+    Icons["share"] := [["R", 3, 4, 18, 12, 2], ["L", 12, 16, 12, 20], ["L", 8, 20, 16, 20]]
+    Icons["close"] := [["L", 6, 6, 18, 18], ["L", 18, 6, 6, 18]]
+    Icons["tab"] := [["R", 3, 6, 18, 13, 2], ["L", 3, 10, 21, 10]]
+    Icons["copy"] := [["R", 8, 8, 12, 12, 2], ["R", 4, 4, 12, 12, 2]]
+    Icons["paste"] := [["R", 5, 5, 14, 16, 2], ["R", 9, 3, 6, 4, 1]]
+    Icons["rec"] := [["C", 12, 12, 7]]
+}
+
+GLine(argb, w, x1, y1, x2, y2) {
+    pen := GPen(argb, w)
+    DllCall("gdiplus\GdipDrawLine", "Ptr", HudG, "Ptr", pen, "Float", x1, "Float", y1, "Float", x2, "Float", y2)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+
+GPoly(argb, pts) {
+    n := pts.Length // 2
+    buf := Buffer(8 * n)
+    Loop n {
+        NumPut("Float", pts[2 * A_Index - 1], buf, 8 * (A_Index - 1))
+        NumPut("Float", pts[2 * A_Index], buf, 8 * (A_Index - 1) + 4)
+    }
+    br := GBrush(argb)
+    DllCall("gdiplus\GdipFillPolygon", "Ptr", HudG, "Ptr", br, "Ptr", buf, "Int", n, "Int", 0)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+}
+
+DrawIcon(name, cx, cy, size, argb) {
+    k := size / 24
+    ox := cx - size / 2
+    oy := cy - size / 2
+    w := 2 * k
+    for p in Icons[name] {
+        switch p[1] {
+            case "L": GLine(argb, w, ox + p[2] * k, oy + p[3] * k, ox + p[4] * k, oy + p[5] * k)
+            case "P":
+                pts := []
+                i := 2
+                while (i < p.Length) {
+                    pts.Push(ox + p[i] * k, oy + p[i + 1] * k)
+                    i += 2
+                }
+                GPoly(argb, pts)
+            case "R": StrokeRound(argb, w, ox + p[2] * k, oy + p[3] * k, p[4] * k, p[5] * k, p[6] * k)
+            case "A": StrokeArc(argb, w, ox + p[2] * k, oy + p[3] * k, p[4] * k, p[5], p[6])
+            case "C": FillCircle(argb, ox + p[2] * k, oy + p[3] * k, p[4] * k)
+        }
+    }
+}
+
+; ---------- accent colour from the active app's icon or the wallpaper ----------
+; dominant saturated colour of an image (GDI+ image pointer), or -1
+SampleColor(img) {
+    bmp := 0
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", 16, "Int", 16, "Int", 0, "Int", 0x26200A, "Ptr", 0, "Ptr*", &bmp)
+    gr := 0
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &gr)
+    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", gr, "Int", 7)
+    DllCall("gdiplus\GdipDrawImageRectI", "Ptr", gr, "Ptr", img, "Int", 0, "Int", 0, "Int", 16, "Int", 16)
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
+    sr := 0.0, sg := 0.0, sb := 0.0, sw := 0.0
+    Loop 16 {
+        y := A_Index - 1
+        Loop 16 {
+            x := A_Index - 1
+            argb := 0
+            DllCall("gdiplus\GdipBitmapGetPixel", "Ptr", bmp, "Int", x, "Int", y, "UInt*", &argb)
+            a := (argb >> 24) & 255
+            r := (argb >> 16) & 255
+            g := (argb >> 8) & 255
+            b := argb & 255
+            mx := Max(r, g, b)
+            mn := Min(r, g, b)
+            sat := (mx = 0) ? 0 : (mx - mn) / mx
+            wt := (a / 255) * (sat ** 2 + 0.02) * ((mx > 40) ? 1 : 0.1)
+            sr += r * wt
+            sg += g * wt
+            sb += b * wt
+            sw += wt
+        }
+    }
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
+    if (sw < 0.05)
+        return -1
+    c := (Round(sr / sw) << 16) | (Round(sg / sw) << 8) | Round(sb / sw)
+    if (Max(Round(sr / sw), Round(sg / sw), Round(sb / sw)) < 150)
+        c := Lerp(c, 0xFFFFFF, 0.35)          ; keep it readable on the dark panel
+    return c
+}
+
+AppAccent() {
+    path := ""
+    try path := WinGetProcessPath("A")
+    if (path = "" || HasValue(IgnoreExes, ActiveExe()))
+        return -1
+    if AccentCache.Has(path)
+        return AccentCache[path]
+    c := -1
+    h := DllCall("shell32\ExtractIconW", "Ptr", 0, "WStr", path, "UInt", 0, "Ptr")
+    if (h > 1) {
+        bmp := 0
+        DllCall("gdiplus\GdipCreateBitmapFromHICON", "Ptr", h, "Ptr*", &bmp)
+        if bmp {
+            c := SampleColor(bmp)
+            DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
+        }
+        DllCall("DestroyIcon", "Ptr", h)
+    }
+    AccentCache[path] := c
+    return c
+}
+
+WallAccent() {
+    path := ""
+    try path := RegRead("HKCU\Control Panel\Desktop", "WallPaper", "")
+    if (path = "" || !FileExist(path))
+        return -1
+    key := path "|" FileGetTime(path, "M")
+    if AccentCache.Has(key)
+        return AccentCache[key]
+    c := -1
+    img := 0
+    DllCall("gdiplus\GdipLoadImageFromFile", "WStr", path, "Ptr*", &img)
+    if img {
+        c := SampleColor(img)
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", img)
+    }
+    AccentCache[key] := c
+    return c
+}
+
+; ---------- pad detection and tray icon ----------
+PadCheck() {
+    global PadPresent, PadWmi
+    present := PadPresent
+    try {
+        if !IsObject(PadWmi)
+            PadWmi := ComObjGet("winmgmts:")
+        q := PadWmi.ExecQuery("SELECT DeviceID FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB\\" PadVidPid "%'")
+        present := (q.Count > 0) ? 1 : 0
+    } catch {
+        return
+    }
+    if (present = PadPresent)
+        return
+    was := PadPresent
+    PadPresent := present
+    UpdateTray()
+    if (was != -1)
+        Toast(present ? "Pad connected" : "Pad disconnected: replug it")
+}
+
+; round tray icon in the profile colour; grey ring with a slash while the pad is missing
+TrayIcon() {
+    global TrayHicon, HudG
+    if !GdipToken
+        return
+    bmp := 0
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", 32, "Int", 32, "Int", 0, "Int", 0x26200A, "Ptr", 0, "Ptr*", &bmp)
+    gr := 0
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &gr)
+    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gr, "Int", 4)
+    old := HudG
+    HudG := gr
+    if (PadPresent = 0) {
+        StrokeCircle(0xFF8B949E, 3.5, 16, 16, 11)
+        GLine(0xFFF85149, 3.5, 7, 25, 25, 7)
+    } else {
+        FillCircle(Col(0xFF, AccentOf(Profile)), 16, 16, 13)
+        FillCircle(0xFF0D1117, 16, 16, 5.5)
+    }
+    HudG := old
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
+    hicon := 0
+    DllCall("gdiplus\GdipCreateHICONFromBitmap", "Ptr", bmp, "Ptr*", &hicon)
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
+    if hicon {
+        TraySetIcon("HICON:*" hicon)
+        if TrayHicon
+            DllCall("DestroyIcon", "Ptr", TrayHicon)
+        TrayHicon := hicon
+    }
+}
+
+; ---------- flash the key map from the tray ----------
+FindTool() {
+    for p in [A_ScriptDir "\tools\ch57x-keyboard-tool.exe", A_ScriptDir "\ch57x-keyboard-tool.exe",
+              EnvGet("LOCALAPPDATA") "\Temp\ch57x-tool\bin\ch57x-keyboard-tool.exe"]
+        if FileExist(p)
+            return p
+    return ""
+}
+
+FlashPad(*) {
+    tool := FindTool()
+    cfg := A_ScriptDir "\ch57x-config.yaml"
+    if (tool = "" || !FileExist(cfg)) {
+        MsgBox("ch57x-keyboard-tool.exe or ch57x-config.yaml was not found next to the program.`nRun scripts\install.ps1 once.", "MacroPad", 0x10)
+        return
+    }
+    if (MsgBox("Write the key map (F13-F18) to the pad now?`nKeep the pad plugged in. This takes up to 25 s.", "MacroPad", 0x24) != "Yes")
+        return
+    log := A_Temp "\macropad-flash.log"
+    try FileDelete(log)
+    Toast("Flashing the pad…")
+    Run(A_ComSpec ' /c ""' tool '" upload < "' cfg '" > "' log '" 2>&1"', A_ScriptDir, "Hide", &pid)
+    t0 := A_TickCount
+    while (ProcessExist(pid) && A_TickCount - t0 < 25000)
+        Sleep(200)
+    if ProcessExist(pid) {
+        RunWait(A_ComSpec " /c taskkill /F /T /PID " pid, , "Hide")
+        MsgBox("The flash timed out after 25 s (the USB driver can hang).`nUnplug and replug the pad, then try again.", "MacroPad", 0x30)
+        return
+    }
+    out := FileExist(log) ? Trim(FileRead(log)) : ""
+    MsgBox(out = "" ? "Done." : out, "Flash result", 0x40)
+}
+
+; ---------- diagnostic report ----------
+BuildReport() {
+    r := "macropad " Version " (" (A_IsCompiled ? "exe" : "ahk") ")`n"
+    r .= "AutoHotkey " A_AhkVersion ", Windows " A_OSVersion "`n"
+    r .= "Pad: " (PadPresent = 1 ? "connected" : PadPresent = 0 ? "not found" : "unknown") "`n"
+    r .= "Profile: " Profile ", mode " CurrentMode(Profile) ", theme " Theme ", hud " HudMode
+    r .= ", accent " AccentSource ", auto-switch " (AutoSwitch ? "on" : "off") "`n"
+    r .= "Profiles: " Setting("Order") "`n"
+    errs := Validate(Cfg)
+    r .= "Config: " (errs.Length ? errs[1] : "OK") "`n`nLast actions (time profile/mode button [app] action):`n"
+    for a in ActionLog
+        r .= a "`n"
+    return r
+}
+
+ShowReport(*) {
+    global RG
+    if IsObject(RG)
+        RG.Destroy()
+    RG := Gui("+AlwaysOnTop", "MacroPad diagnostic report")
+    RG.SetFont("s9", "Consolas")
+    ed := RG.AddEdit("w640 r20 ReadOnly -Wrap +HScroll", BuildReport())
+    RG.SetFont("s10", "Segoe UI")
+    RG.AddText("xm w640 cGray", "Review it first: it lists the apps in the foreground when you pressed keys.")
+    bCopy := RG.AddButton("xm", "Copy")
+    bIssue := RG.AddButton("x+8", "Open GitHub issues")
+    bCopy.OnEvent("Click", (*) => (A_Clipboard := ed.Value, Toast("Report copied")))
+    bIssue.OnEvent("Click", (*) => Run("https://github.com/pi0trdotsys/macropad-profiles/issues/new"))
+    RG.Show()
 }
 
 ; ---------- HUD placement: the monitor with the active window; hide over full screen ----------
@@ -1293,10 +1724,57 @@ CommitLines(lines) {
 }
 
 ; ---------- settings window ----------
-SettingsKey(btn) => btn ((SGl.Text = "(base)" || SGl.Text = "") ? "" : "." SGl.Text)
+SettingsKey(btn) {
+    k := btn
+    if (SGl.Text != "(base)" && SGl.Text != "")
+        k .= "." SGl.Text
+    app := Trim(SGapp.Text)
+    if (app != "" && app != "(any app)")
+        k .= "@" app
+    return k
+}
+
+; Renders the HUD for the selected profile / layer / app into the preview picture.
+SettingsPreview() {
+    global Profile, Shifted, HudBackdrop, PreviewExe, PreviewN, PreviewFile
+    prof := SGp.Text
+    if (prof = "")
+        return
+    layer := SGl.Text
+    app := Trim(SGapp.Text)
+    oldP := Profile
+    oldS := Shifted
+    oldBD := HudBackdrop
+    oldIdx := ModeIdx.Has(prof) ? ModeIdx[prof] : 1
+    Profile := prof
+    Shifted := (layer = "Shift")
+    PreviewExe := (app = "(any app)") ? "" : app
+    for i, m in ModeList(prof)
+        if (m = layer)
+            ModeIdx[prof] := i
+    HudBackdrop := Col(0xFF, 0x0D1117)
+    PreviewN += 1
+    f := A_Temp "\macropad-preview-" PreviewN ".png"
+    try {
+        HudRender()
+        HudSavePng(f)
+    }
+    Profile := oldP
+    Shifted := oldS
+    PreviewExe := ""
+    ModeIdx[prof] := oldIdx
+    HudBackdrop := oldBD
+    HudRender()
+    if FileExist(f) {
+        SGpic.Value := "*w460 *h-1 " f
+        if (PreviewFile != "")
+            try FileDelete(PreviewFile)
+        PreviewFile := f
+    }
+}
 
 ShowSettings(*) {
-    global SG, SGp, SGl, SGacc, SGlv, SGact, SGlbl
+    global SG, SGp, SGl, SGacc, SGlv, SGact, SGlbl, SGapp, SGpic
     if IsObject(SG) {
         SG.Show()
         return
@@ -1307,6 +1785,12 @@ ShowSettings(*) {
     SGp := SG.AddDropDownList("x+8 w150", ProfileOrder)
     SG.AddText("x+18", "Layer")
     SGl := SG.AddDropDownList("x+8 w150")
+    SG.AddText("x+18", "App")
+    apps := ["(any app)"]
+    if Cfg.Has("apps")
+        for exe, p in Cfg["apps"]
+            apps.Push(exe)
+    SGapp := SG.AddComboBox("x+8 w150 Choose1", apps)
     SG.AddText("x+18", "Accent")
     SGacc := SG.AddEdit("x+8 w80")
     bAcc := SG.AddButton("x+6", "Set")
@@ -1320,6 +1804,8 @@ ShowSettings(*) {
     SG.AddText("x+16 w380 cGray", "Exact keys only. Per-app overrides: edit profiles.ini (tray).")
     SGp.OnEvent("Change", SettingsFill)
     SGl.OnEvent("Change", SettingsRefresh)
+    SGapp.OnEvent("Change", SettingsRefresh)
+    SGpic := SG.AddPicture("xm w460 h228", "")
     SGlv.OnEvent("ItemSelect", SettingsPick)
     bApply.OnEvent("Click", SettingsApply)
     bClear.OnEvent("Click", SettingsClear)
@@ -1368,6 +1854,7 @@ SettingsRefresh(*) {
     SGlv.ModifyCol(3, 150)
     SGact.Value := ""
     SGlbl.Value := ""
+    SettingsPreview()
 }
 
 SettingsPick(ctrl, item, selected) {
@@ -1542,6 +2029,10 @@ WatchConfig() {
 ; ============================================================
 ;  START
 ; ============================================================
+if !FileExist(ConfigPath) {
+    DirCreate(DataDir)
+    FileInstall("profiles.ini", ConfigPath, 0)
+}
 Cfg := LoadConfig()
 errs := Validate(Cfg)
 if (errs.Length > 0) {
@@ -1557,6 +2048,7 @@ if (errs.Length > 0) {
 }
 
 ProfileOrder := ListOf(Cfg["settings"], "Order")
+InitIcons()
 
 if (A_Args.Length >= 1 && A_Args[1] = "--selftest") {
     FileAppend("OK: " ProfileOrder.Length " profiles`n", "*")
@@ -1565,6 +2057,43 @@ if (A_Args.Length >= 1 && A_Args[1] = "--selftest") {
 if (A_Args.Length >= 3 && A_Args[1] = "--resolve") {
     FileAppend(SplitLabel(Lookup(A_Args[2], A_Args[3], A_Args.Length >= 4 ? A_Args[4] : "", A_Args.Length >= 5 ? A_Args[5] : ""))[1] "`n", "*")
     ExitApp(0)
+}
+if (A_Args.Length >= 2 && A_Args[1] = "--check-profile") {
+    ; --check-profile file : would importing this profile file leave a valid profiles.ini?
+    text := FileRead(A_Args[2], "UTF-8")
+    imp := ParseIni(text)
+    src := StrSplit(text, "`n", "`r")
+    lines := ReadLines()
+    order := ListOf(Cfg["settings"], "Order")
+    names := []
+    for pname, v in imp {
+        if (pname = "settings" || pname = "apps")
+            continue
+        names.Push(pname)
+        SectionRange(src, pname, &ss, &se)
+        if SectionRange(lines, pname, &s, &e)
+            Loop e - s + 1
+                lines.RemoveAt(s)
+        lines.Push("")
+        Loop se - ss + 1
+            lines.Push(src[ss + A_Index - 1])
+        if !HasValue(order, pname)
+            order.Push(pname)
+    }
+    joined := ""
+    for pname in order
+        joined .= (joined = "" ? "" : ", ") pname
+    IniSetLines(lines, "settings", "Order", joined)
+    merged := ""
+    for rawLine in lines
+        merged .= rawLine "`n"
+    cerrs := Validate(ParseIni(merged))
+    if (names.Length = 0)
+        cerrs.Push("no profile section found")
+    for ce in cerrs
+        FileAppend("ERROR: " ce "`n", "*")
+    FileAppend(cerrs.Length ? "" : "OK: " A_Args[2] " (" names.Length " profile)`n", "*")
+    ExitApp(cerrs.Length ? 1 : 0)
 }
 if (A_Args.Length >= 2 && A_Args[1] = "--test") {
     ; --test file : lines "Profile|Button|Mode|Exe|Expected" (# = comment); exit 1 on any mismatch
@@ -1627,6 +2156,11 @@ Theme         := StrLower(Setting("Theme", "dark"))
 SoundOn       := SettingBool("Sound", false)
 HudFullscreen := SettingBool("HudInFullscreen", false)
 DoubleMs      := Integer(Setting("DoubleTapMs", "300"))
+RepeatDelay   := Integer(Setting("RepeatDelayMs", "400"))
+RepeatMs      := Integer(Setting("RepeatMs", "80"))
+AccentSource  := StrLower(Setting("AccentSource", "profile"))
+if RegExMatch(Setting("PadId", ""), "^([0-9a-fA-F]{4}):([0-9a-fA-F]{4})$", &pm)
+    PadVidPid := "VID_" StrUpper(pm[1]) "&PID_" StrUpper(pm[2])
 Profile       := ProfileOrder[1]
 LoadState()
 
@@ -1641,6 +2175,9 @@ BuildTray()
 UpdateTray()
 HudInit()
 HudApplyMode()
+PadCheck()
+UpdateTray()
+SetTimer(PadCheck, 5000)
 ConfigStamp := FileGetTime(ConfigPath, "M")
 SetTimer(WatchConfig, 2000)
 SetTimer(AutoCheck, 300)

@@ -1,0 +1,6 @@
+[
+  { "name": "Discord", "file": "discord.ini", "accent": "#5865f2", "about": "Mute, deafen and quick switcher; channel hopping on the Shift layer." },
+  { "name": "VS Code", "file": "vscode.ini", "accent": "#3794ff", "about": "Palette, open file, terminal; tab or scroll mode on the knob." },
+  { "name": "Browser", "file": "browser.ini", "accent": "#f0883e", "about": "New / close / reopen tab, tab switching on the knob, reload." },
+  { "name": "Presentation", "file": "powerpoint.ini", "accent": "#f85149", "about": "Slides forward and back, start and end the show, black / white screen." }
+]
