@@ -15,7 +15,7 @@ Persistent
 
 ; ---------------- USTAWIENIA ----------------
 LongPressMs := 600          ; ile ms trzymac klik pokretla, by zmienic profil
-AutoSwitch  := true         ; automatyczna zmiana profilu wg aplikacji
+AutoSwitch  := false        ; automatyczna zmiana profilu wg aplikacji (wlacz w menu zasobnika)
 Debug       := false        ; pokazuje nazwe wcisnietego przycisku
 
 ProfileOrder := ["Media", "Edytor", "Montaż", "OBS", "Claude Code", "Okna"]
@@ -27,7 +27,6 @@ AppRules := [
     ["Photoshop.exe",            "Edytor"],
     ["Illustrator.exe",          "Edytor"],
     ["obs64.exe",                "OBS"],
-    ["WindowsTerminal.exe",      "Claude Code"],
     ["Spotify.exe",              "Media"]
 ]
 
@@ -93,6 +92,14 @@ Actions["Okna"] := Map(
     "R",  "^#{Right}",                   ; pulpit wirtualny w prawo
     "C",  "#{Tab}")                      ; widok zadan
 
+; ---------------- ZAPISANY STAN ----------------
+; Ostatni profil i auto-przelaczanie przezywaja restart programu.
+IniPath := A_ScriptDir "\macropad.ini"
+saved := IniRead(IniPath, "state", "profile", "Media")
+if Actions.Has(saved)
+    Profile := saved
+AutoSwitch := IniRead(IniPath, "state", "auto", AutoSwitch ? "1" : "0") = "1"
+
 ; ---------------- AKCJE POMOCNICZE ----------------
 EditKnob(dir) {
     if EditMode = 1
@@ -148,6 +155,7 @@ Dispatch(btn) {
 SetProfile(name) {
     global Profile
     Profile := name
+    IniWrite(name, IniPath, "state", "profile")
     Toast("Profil: " name)
     UpdateTray()
 }
@@ -217,6 +225,7 @@ A_TrayMenu.Add("Zakończ", (*) => ExitApp())
 ToggleAuto() {
     global AutoSwitch
     AutoSwitch := !AutoSwitch
+    IniWrite(AutoSwitch ? "1" : "0", IniPath, "state", "auto")
     UpdateTray()
 }
 

@@ -53,6 +53,7 @@ This repo flashes a neutral map once and moves all the logic to the host:
 
 ### Auto-switching
 
+Off by default, so the profile only changes when you change it. Turn it on from the tray menu; the choice and the last profile are remembered in `macropad.ini`.
 `AppRules` maps a process name to a profile, e.g. `Resolve.exe → Montaż`, `obs64.exe → OBS`.
 A manual switch holds until the active app changes again.
 
@@ -94,7 +95,7 @@ Assign these global hotkeys in *OBS → Settings → Hotkeys*:
 | Setting | Default | Meaning |
 |---|---|---|
 | `LongPressMs` | `600` | knob press length that switches profile |
-| `AutoSwitch` | `true` | switch profile by active app |
+| `AutoSwitch` | `false` | switch profile by active app (toggle in the tray menu, remembered) |
 | `Debug` | `false` | toast every pressed button (also in the tray menu) |
 | `AppRules` | see file | `[process.exe, profile]` pairs |
 
