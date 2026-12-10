@@ -40,7 +40,7 @@ LastExe      := ""
 ToastGui     := ""
 ConfigStamp  := ""
 
-Version       := "1.5.0"
+Version       := "1.5.1"
 Theme         := "dark"        ; dark | light | glass | compact
 SoundOn       := false
 HudFullscreen := false         ; show the HUD over full-screen windows too
