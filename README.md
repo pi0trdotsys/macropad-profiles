@@ -89,7 +89,7 @@ powershell -File .\scripts\doctor.ps1
 |---|---|---|---|
 | `Media` | prev · play/pause · next | volume − / + | mute |
 
-In the `Media` profile the HUD also shows the track that is playing (title, artist, progress bar) when Windows has a media session; it is read by `scripts/media-helper.ps1`, started on demand and stopped after two idle minutes.
+The HUD is clickable (keys, knob, profile dots), shrinks into a pill docked at the nearest screen edge when idle (`HudCollapse=0` turns that off; the pill is a mini pad with keys, volume ring and track), animates icon changes, muted keys pulse red, and a first-run welcome explains the controls (tray: How it works). In the `Media` profile the HUD also shows the track that is playing (title, artist, progress bar) when Windows has a media session; it is read by `scripts/media-helper.ps1`, started on demand and stopped after two idle minutes.
 | `Edytor` | copy · paste · undo | by mode: zoom · brush size · timeline | next mode |
 | `Montaż` | `J` · `K` · `L` | by mode: frame ◂ ▸ · edit point ▴ ▾ | next mode |
 | `OBS` | scene 1 · 2 · 3 | previous / next scene | mute mic |

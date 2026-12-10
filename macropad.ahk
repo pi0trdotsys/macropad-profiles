@@ -1,4 +1,4 @@
-#Requires AutoHotkey v2.0
+﻿#Requires AutoHotkey v2.0
 ; Not "Force": --selftest / --resolve / --render must not kill a running daemon.
 ; The daemon replaces older copies of itself explicitly (ReplaceOtherInstances).
 #SingleInstance Off
@@ -74,7 +74,12 @@ HudSize       := 85            ; percent of the full size
 LastSound     := 0             ; tick of the last audible output (for the play / pause icon)
 AudioMeter    := 0
 AudioMeterT   := 0
-HudLock       := false         ; the HUD cannot be dragged
+Collapsed     := false         ; idle pinned HUD shown as a small pill
+Morph         := 0.0           ; 0 full panel .. 1 pill, driven by a spring in HudTick
+MorphV        := 0.0
+ProfFrom      := ""
+WelcomeMark   := DataDir "\welcome.done"
+HudHits       := []
 HudCollapse   := true          ; pinned HUD shrinks to a pill when idle
 TextScale     := 1.0           ; 1.0 normal, 1.2 large text
 IconPrev      := Map()
@@ -1064,6 +1069,37 @@ TextW(text, px, style := 0, fam := "Segoe UI") {
 }
 
 ; ---- animation helpers ----
+AlphaMul(c, k) => (Round(((c >> 24) & 0xFF) * k) << 24) | (c & 0xFFFFFF)
+
+; An icon that changed (play -> pause, mute -> volume, other profile) zooms / fades into the new one.
+DrawIconAnim(slot, name, cx, cy, size, col) {
+    if !IconPrev.Has(slot)
+        IconPrev[slot] := name
+    if (IconPrev[slot] != name) {
+        IconFrom[slot] := IconPrev[slot]
+        IconT[slot] := A_TickCount
+        IconPrev[slot] := name
+        SetTimer(HudTick, 15)
+    }
+    t := IconT.Has(slot) ? (A_TickCount - IconT[slot]) / 220 : 1
+    if (t >= 1) {
+        DrawIcon(name, cx, cy, size, col)
+        return
+    }
+    e := 1 - (1 - t) ** 2
+    DrawIcon(IconFrom[slot], cx, cy, size * (1 - 0.35 * e), AlphaMul(col, 1 - e))
+    DrawIcon(name, cx, cy, size * (0.65 + 0.35 * e), AlphaMul(col, e))
+}
+
+HudPulseFn() {                          ; slow redraw while a muted key is breathing
+    if (!PulseNeed || HudAlpha <= 1) {
+        SetTimer(HudPulseFn, 0)
+        return
+    }
+    HudRender()
+    HudPresent()
+}
+
 FlashAmt(btn) {
     if !FlashT.Has(btn)
         return 0.0
@@ -1093,14 +1129,35 @@ CurrentMute() {
 
 ; ---- the HUD itself ----
 HudRender() {
+    Critical                            ; timers must not swap Media / state under a half-drawn frame
+    global PulseNeed, ProfPrev, ProfFrom, ProfAnimT, HudHits
+    hits := []                          ; clickable areas of this frame (window pixels)
     s := HudScale
     M := 16 * s
-    compact := (Theme = "compact")
-    W := (compact ? 380 : 460) * s
-    np := !compact && NowPlaying()
+    perm := (Theme = "compact")         ; the compact theme is a pill all the time
+    mm := perm ? 0.0 : Morph            ; 0 = full panel, 1 = pill (a spring: may overshoot a little)
+    mc := Min(1.0, Max(0.0, mm))
+    PulseNeed := false
+    if (Profile != ProfPrev) {          ; profile switch: grow the name, slide the dots
+        if (ProfPrev != "") {
+            ProfFrom := ProfPrev
+            ProfAnimT := A_TickCount
+            SetTimer(HudTick, 15)
+        }
+        ProfPrev := Profile
+    }
+    pe := (A_TickCount - ProfAnimT < 450) ? 1 - (1 - (A_TickCount - ProfAnimT) / 450) ** 3 : 1.0
+    pz := 1 + 0.28 * (1 - pe)           ; name size factor
+    Wp := 380 * s                        ; pill
+    Hp := 56 * s
+    npl := NowPlaying()
+    np := !perm && npl
     ext := np ? 50 * s : 0               ; extra row for title + progress
-    H := (compact ? 56 : 196) * s + ext
-    HudEnsureSurface(Ceil(W + 2 * M), Ceil(H + 2 * M))
+    Wf := perm ? Wp : 460 * s            ; full panel (the surface always has this size)
+    Hf := perm ? Hp : 196 * s + ext
+    PW := Wf + (Wp - Wf) * mm            ; the panel as drawn right now
+    PH := Hf + (Hp - Hf) * mm
+    HudEnsureSurface(Ceil(Wf + 2 * M), Ceil(Hf + 2 * M))
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", HudG, "UInt", HudBackdrop)
 
     accent := AccentOf(Profile)
@@ -1113,44 +1170,35 @@ HudRender() {
     keyBg := light ? 0xFFFFFF : 0x1B2028
     panelC := light ? 0xF3F5F8 : (Theme = "glass" ? 0x0B0E13 : 0x11151B)
     panelA := (Theme = "glass") ? 0xB0 : 0xF2
-    r0 := compact ? H / 2 : 18 * s
+    r0 := perm ? PH / 2 : 18 * s + (Hp / 2 - 18 * s) * mc
+
+    ; the panel hugs the corner the HUD sits in (top-left once it was dragged), like an island growing from it
+    HudLayout(&lx, &ly, &lsr, &lsb, &lcx, &lcy)
+    ox := lsr ? M + Wf - PW : M
+    oy := lsb ? M + Hf - PH : M
+    tdx := ox - M
+    tdy := oy - M
 
     ; shadow
     Loop 8 {
         grow := (9 - A_Index) * 1.6 * s
-        FillRound(Col(light ? 7 : 9, 0), M - grow, M - grow + 5 * s, W + 2 * grow, H + 2 * grow, r0 + grow)
+        FillRound(Col(light ? 7 : 9, 0), ox - grow, oy - grow + 5 * s, PW + 2 * grow, PH + 2 * grow, r0 + grow)
     }
     ; panel
-    FillRound(Col(panelA, panelC), M, M, W, H, r0)
-    StrokeRound(Col(Theme = "glass" ? 0x55 : 0x2A, white), 1.2 * s, M + 0.6 * s, M + 0.6 * s, W - 1.2 * s, H - 1.2 * s, r0)
+    FillRound(Col(panelA, panelC), ox, oy, PW, PH, r0)
 
-    if compact {
-        ; one line: dot, profile, and a chip with the last action (or the mode)
-        cy := M + H / 2
-        FillCircle(Col(0x22, accent), M + 28 * s, cy, 10 * s)
-        FillCircle(Col(0x44, accent), M + 28 * s, cy, 8 * s)
-        FillCircle(Col(0xFF, accent), M + 28 * s, cy, 5 * s)
-        GText(Profile, M + 46 * s, M, 160 * s, H, 16 * s, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
-        FillCircle(Col(0xFF, (PadPresent = 1) ? 0x3FB950 : (PadPresent = 0 ? 0xF85149 : muted)), M + W - 11 * s, cy, 3.2 * s)
-        recent := (A_TickCount - LastTick < 1300 && LastLabel != "")
-        txt := Shifted ? "SHIFT" : (recent ? LastLabel : StrUpper(mode))
-        if (txt != "") {
-            cw := TextW(txt, 11 * s, recent ? 0 : 1) + 24 * s
-            cx := M + W - 20 * s - cw
-            FillRound(Col(0x30, accent), cx, cy - 12 * s, cw, 24 * s, 12 * s)
-            StrokeRound(Col(0x90, accent), 1 * s, cx, cy - 12 * s, cw, 24 * s, 12 * s)
-            GText(txt, cx, cy - 12 * s, cw, 24 * s, 11 * s, Col(0xFF, Lerp(accent, white, 0.4)), recent ? 0 : 1, 1, 1)
-        }
-        return
-    }
-
+    drawFull := !perm && mc < 0.55
+    if drawFull {
+    W := Wf
+    H := Hf
+    HudFrame(ox, oy, PW, PH, tdx, tdy)
     ; header: accent dot with glow, profile name, mode chip, command chip
     dx := M + 28 * s
     dy := M + 36 * s
     FillCircle(Col(0x22, accent), dx, dy, 11 * s)
     FillCircle(Col(0x44, accent), dx, dy, 8.5 * s)
     FillCircle(Col(0xFF, accent), dx, dy, 5.5 * s)
-    GText(Profile, M + 46 * s, M + 22 * s, 230 * s, 28 * s, 18 * s, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
+    GText(Profile, M + 46 * s, M + 22 * s, 230 * s, 28 * s, 18 * s * pz, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
 
     chipRight := M + W - 22 * s
     if (mode != "" || Shifted) {
@@ -1175,19 +1223,27 @@ HudRender() {
     Loop 3 {
         btn := "K" A_Index
         kx := M + 22 * s + (A_Index - 1) * 88 * s
+        hits.Push([kx, yb, kx + 78 * s, yb + 68 * s, btn])
         f := FlashAmt(btn)
         if (f > 0) {
             Loop 3
                 FillRound(Col(Round(f * 22), accent), kx - A_Index * 2.5 * s, yb - A_Index * 2.5 * s, 78 * s + A_Index * 5 * s, 68 * s + A_Index * 5 * s, 12 * s + A_Index * 2.5 * s)
         }
-        FillRound(Col(0xFF, Lerp(keyBg, accent, f * 0.9)), kx, yb, 78 * s, 68 * s, 12 * s)
+        ic := IconFor(btn)
+        ov := -1
+        if (ic != "")
+            ic := AdaptIcon(ic, &ov)
+        bgc := Lerp(keyBg, accent, f * 0.9)
+        if (ov >= 0 && (ic = "mute" || ic = "micoff")) {   ; muted: the key breathes red
+            PulseNeed := true
+            bgc := Lerp(bgc, ov, 0.10 + 0.12 * (0.5 + 0.5 * Sin(A_TickCount / 330)))
+        }
+        FillRound(Col(0xFF, bgc), kx, yb, 78 * s, 68 * s, 12 * s)
         StrokeRound(Col(0x30, Lerp(white, accent, f)), 1.1 * s, kx, yb, 78 * s, 68 * s, 12 * s)
         GText(A_Index, kx + 9 * s, yb + 5 * s, 16 * s, 14 * s, 10 * s, Col(0xB0, Lerp(muted, white, f)), 0, 0, 1)
         keyInk := Col(0xFF, Lerp(ink, 0x0B0F14, f * 0.85))
-        ic := IconFor(btn)
         if (ic != "") {
-            ic := AdaptIcon(ic, &ov)
-            DrawIcon(ic, kx + 39 * s, yb + 28 * s, 26 * s, (ov >= 0 && f < 0.3) ? Col(0xFF, ov) : keyInk)
+            DrawIconAnim(btn, ic, kx + 39 * s, yb + 28 * s, 26 * s, (ov >= 0 && f < 0.3) ? Col(0xFF, ov) : keyInk)
             GText(LabelFor(btn), kx + 4 * s, yb + 44 * s, 70 * s, 20 * s, 11 * s, keyInk, 0, 1, 1)
         } else {
             GText(LabelFor(btn), kx + 4 * s, yb + 17 * s, 70 * s, 46 * s, 12.5 * s, keyInk, 0, 1, 1)
@@ -1197,6 +1253,17 @@ HudRender() {
     ; knob: mode ring, body, pointer, press label, long-press progress
     kcx := M + 369 * s
     kcy := yb + 34 * s
+    hits.Push([kcx - 40 * s, kcy - 40 * s, kcx + 40 * s, kcy + 40 * s, "C"])
+    hasVol := HasVolume()
+    vol := 0
+    muted_ := false
+    if hasVol {                         ; volume: 270 degree arc around the knob, gap at the bottom
+        vol := CurrentVol()
+        muted_ := CurrentMute()
+        StrokeArc(Col(0x26, white), 3 * s, kcx, kcy, 46 * s, 135, 270)
+        if (vol > 0)
+            StrokeArc(Col(0xFF, muted_ ? 0x57606A : accent), 3 * s, kcx, kcy, 46 * s, 135, 2.7 * vol)
+    }
     modes := ModeList(Profile)
     if (modes.Length = 0) {
         StrokeCircle(Col(0x26, white), 2 * s, kcx, kcy, 37 * s)
@@ -1221,8 +1288,9 @@ HudRender() {
     knobInk := Col(0xFF, Lerp(ink, 0x0B0F14, fc * 0.85))
     kic := IconFor("C")
     if (kic != "") {
+        kov := -1
         kic := AdaptIcon(kic, &kov)
-        DrawIcon(kic, kcx, kcy, 20 * s, (kov >= 0 && fc < 0.3) ? Col(0xFF, kov) : knobInk)
+        DrawIconAnim("C", kic, kcx, kcy, 20 * s, (kov >= 0 && fc < 0.3) ? Col(0xFF, kov) : knobInk)
     }
     else
         GText(LabelFor("C"), kcx - 21 * s, kcy - 9 * s, 42 * s, 18 * s, 10.5 * s, knobInk, 0, 1, 1)
@@ -1231,18 +1299,13 @@ HudRender() {
 
     ; row under the pad: volume bar (or a hint) on the left, knob direction labels on the right
     rowY := yb + 78 * s
-    if HasVolume() {
-        vol := CurrentVol()
-        muted_ := CurrentMute()
-        bx := M + 22 * s
-        bw := 196 * s
-        FillRound(Col(0x26, white), bx, rowY + 5 * s, bw, 6 * s, 3 * s)
-        if (vol > 0)
-            FillRound(Col(0xFF, muted_ ? 0x57606A : accent), bx, rowY + 5 * s, Max(6 * s, bw * vol / 100), 6 * s, 3 * s)
-        GText(muted_ ? "MUTED" : vol "%", bx + bw + 8 * s, rowY, 60 * s, 16 * s, 11 * s, Col(0xFF, muted_ ? muted : ink), 1, 0, 1)
+    if hasVol {
+        GText(muted_ ? "MUTED" : "Volume " vol "%", M + 22 * s, rowY, 200 * s, 16 * s, 11 * s, Col(0xFF, muted_ ? muted : ink), 1, 0, 1)
     } else {
         GText(Shifted ? "release = next profile · or press a key" : "hold the knob: layer / next profile", M + 22 * s, rowY, 250 * s, 16 * s, 10.5 * s, Col(0xB0, muted), 0, 0, 1)
     }
+    hits.Push([M + 282 * s, rowY - 3 * s, M + 362 * s, rowY + 19 * s, "L"])
+    hits.Push([M + 376 * s, rowY - 3 * s, M + 456 * s, rowY + 19 * s, "R"])
     fl := FlashAmt("L")
     fr := FlashAmt("R")
     GText("‹ " LabelFor("L"), M + 282 * s, rowY, 80 * s, 16 * s, 11 * s, Col(0xFF, Lerp(muted, accent, fl)), 0, 2, 1)
@@ -1280,33 +1343,213 @@ HudRender() {
     py := M + 172 * s + ext
     for i, nm in ProfileOrder {
         ac := AccentOf(nm)
-        if (nm = Profile) {
-            FillRound(Col(0xFF, ac), px, py - dd / 2, aw, dd, dd / 2)
-            px += aw + gp
-        } else {
-            FillRound(Col(0x70, ac), px, py - dd / 2, dd, dd, dd / 2)
-            px += dd + gp
-        }
+        wg := (nm = Profile) ? pe : ((nm = ProfFrom && pe < 1) ? 1 - pe : 0)
+        wd := dd + (aw - dd) * wg
+        FillRound(Col(Round(0x70 + 0x8F * wg), ac), px, py - dd / 2, wd, dd, dd / 2)
+        hits.Push([px - 3 * s, py - 10 * s, px + wd + 3 * s, py + 10 * s, "P:" nm])
+        px += wd + gp
     }
 
     ; connection status of the pad, bottom left
     sc := (PadPresent = 1) ? 0x3FB950 : (PadPresent = 0 ? 0xF85149 : muted)
     FillCircle(Col(0xFF, sc), M + 24 * s, py, 3.5 * s)
     GText(PadPresent = 1 ? "Pad" : (PadPresent = 0 ? "Pad not found" : "Pad ?"), M + 32 * s, py - 8 * s, 120 * s, 16 * s, 10 * s, Col(0xD0, PadPresent = 0 ? sc : muted), 0, 0, 1)
+    HudFrameEnd()
+    if (mc >= 0.5) {
+        hits := []
+    } else {
+        for hh in hits {                ; the layout above was drawn in the panel's own frame
+            hh[1] += tdx
+            hh[3] += tdx
+            hh[2] += tdy
+            hh[4] += tdy
+        }
+    }
+    if (mc > 0)                         ; fade the full layout out while the panel shrinks
+        FillRound(Col(Round(255 * Min(1.0, mc / 0.5)), panelC), ox, oy, PW, PH, r0)
+    }
+
+    drawPill := perm || mc > 0.4
+    if drawPill {
+        ; the pill is a mini pad: profile + what is happening, the three keys, the knob (volume ring / mode ring)
+        W := Wp
+        H := Hp
+        HudFrame(ox, oy, PW, PH, tdx, tdy)
+        phits := []
+        cy := M + H / 2
+        recent := (A_TickCount - LastTick < 1300 && LastLabel != "")
+        FillCircle(Col(0x22, accent), M + 24 * s, cy, 9 * s)
+        FillCircle(Col(0xFF, accent), M + 24 * s, cy, 5 * s)
+        GText(Profile, M + 40 * s, M + 7 * s, 140 * s, 22 * s, 14.5 * s * pz, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
+        sub := ""
+        subCol := muted
+        if Shifted {
+            sub := "SHIFT layer"
+            subCol := Lerp(accent, white, 0.4)
+        } else if recent {
+            sub := LastLabel
+            subCol := Lerp(accent, white, 0.4)
+        } else if npl {
+            sub := Media["title"] ((Media.Has("artist") && Media["artist"] != "") ? " · " Media["artist"] : "")
+        } else if (mode != "") {
+            sub := StrUpper(mode)
+        }
+        if (sub != "")
+            GText(FitText(sub, 10.5 * s, 134 * s), M + 40 * s, M + 29 * s, 140 * s, 16 * s, 10.5 * s, Col(0xFF, subCol), 0, 0, 1)
+        ; three keys
+        Loop 3 {
+            btn := "K" A_Index
+            kxc := M + (206 + (A_Index - 1) * 32) * s
+            f := FlashAmt(btn)
+            ic := IconFor(btn)
+            ov := -1
+            if (ic != "")
+                ic := AdaptIcon(ic, &ov)
+            bgc := Lerp(keyBg, accent, f * 0.9)
+            if (ov >= 0 && (ic = "mute" || ic = "micoff")) {
+                PulseNeed := true
+                bgc := Lerp(bgc, ov, 0.10 + 0.12 * (0.5 + 0.5 * Sin(A_TickCount / 330)))
+            }
+            FillRound(Col(0xFF, bgc), kxc - 14 * s, cy - 14 * s, 28 * s, 28 * s, 9 * s)
+            StrokeRound(Col(0x30, Lerp(white, accent, f)), 1 * s, kxc - 14 * s, cy - 14 * s, 28 * s, 28 * s, 9 * s)
+            ink2 := Col(0xFF, Lerp(ink, 0x0B0F14, f * 0.85))
+            if (ic != "")
+                DrawIconAnim("p" btn, ic, kxc, cy, 15 * s, (ov >= 0 && f < 0.3) ? Col(0xFF, ov) : ink2)
+            else
+                GText(SubStr(LabelFor(btn), 1, 3), kxc - 14 * s, cy - 14 * s, 28 * s, 28 * s, 9 * s, ink2, 0, 1, 1)
+            phits.Push([kxc - 15 * s, cy - 18 * s, kxc + 15 * s, cy + 18 * s, btn])
+        }
+        ; knob: volume arc when the profile has volume, otherwise the mode ring
+        kx2 := M + 310 * s
+        hv := HasVolume()
+        if hv {
+            vv := CurrentVol()
+            mu := CurrentMute()
+            StrokeArc(Col(0x26, white), 2.6 * s, kx2, cy, 17 * s, 135, 270)
+            if (vv > 0)
+                StrokeArc(Col(0xFF, mu ? 0x57606A : accent), 2.6 * s, kx2, cy, 17 * s, 135, 2.7 * vv)
+        } else {
+            md := ModeList(Profile)
+            if (md.Length = 0) {
+                StrokeCircle(Col(0x26, white), 2 * s, kx2, cy, 17 * s)
+            } else {
+                n2 := md.Length
+                cur2 := ModeIdx.Has(Profile) ? ModeIdx[Profile] : 1
+                Loop n2 {
+                    gp2 := (n2 = 1) ? 0 : 20
+                    StrokeArc(A_Index = cur2 ? Col(0xFF, accent) : Col(0x2E, white), (A_Index = cur2 ? 3 : 2.2) * s, kx2, cy, 17 * s, -90 + (A_Index - 1) * 360 / n2 + gp2 / 2, 360 / n2 - gp2)
+                }
+            }
+        }
+        fc2 := FlashAmt("C")
+        FillCircle(Col(0xFF, Lerp(keyBg, accent, fc2 * 0.9)), kx2, cy, 12 * s)
+        StrokeCircle(Col(0x34, Lerp(white, accent, fc2)), 1 * s, kx2, cy, 12 * s)
+        kic := IconFor("C")
+        if (kic != "") {
+            kov := -1
+            kic := AdaptIcon(kic, &kov)
+            DrawIconAnim("pC", kic, kx2, cy, 11 * s, (kov >= 0 && fc2 < 0.3) ? Col(0xFF, kov) : Col(0xFF, Lerp(ink, 0x0B0F14, fc2 * 0.85)))
+        }
+        phits.Push([kx2 - 20 * s, cy - 22 * s, kx2 + 20 * s, cy + 22 * s, "C"])
+        FillCircle(Col(0xFF, (PadPresent = 1) ? 0x3FB950 : (PadPresent = 0 ? 0xF85149 : muted)), M + W - 13 * s, cy, 3.2 * s)
+        if npl {                        ; track progress as a hairline along the bottom
+            pdur := Media.Has("dur") ? Number(Media["dur"]) : 0
+            if (pdur > 0) {
+                FillRound(Col(0x22, white), M + 26 * s, M + H - 7 * s, W - 52 * s, 2.5 * s, 1.2 * s)
+                FillRound(Col(Media["state"] = "Playing" ? 0xFF : 0x90, accent), M + 26 * s, M + H - 7 * s, Max(2.5 * s, (W - 52 * s) * MediaPos() / pdur), 2.5 * s, 1.2 * s)
+            }
+        }
+        HudFrameEnd()
+        if (perm || mc >= 0.5) {
+            for hh in phits {
+                hh[1] += tdx
+                hh[3] += tdx
+                hh[2] += tdy
+                hh[4] += tdy
+                hits.Push(hh)
+            }
+            hits.Push([ox, oy, ox + PW, oy + PH, "EXPAND"])
+        }
+        if (!perm && mc < 0.85)         ; and fade the pill in
+            FillRound(Col(Round(255 * Min(1.0, Max(0.0, 1 - (mc - 0.45) / 0.4))), panelC), ox, oy, PW, PH, r0)
+    }
+
+    StrokeRound(Col(Theme = "glass" ? 0x55 : 0x2A, white), 1.2 * s, ox + 0.6 * s, oy + 0.6 * s, PW - 1.2 * s, PH - 1.2 * s, r0)
+    HudHits := hits
+    if PulseNeed
+        SetTimer(HudPulseFn, 70)
+}
+
+; clip drawing to the panel and move the origin to its top-left, so the layouts keep their own coordinates
+HudFrame(x, y, w, h, tx, ty) {
+    DllCall("gdiplus\GdipSetClipRect", "Ptr", HudG, "Float", x, "Float", y, "Float", w, "Float", h, "Int", 0)
+    DllCall("gdiplus\GdipTranslateWorldTransform", "Ptr", HudG, "Float", tx, "Float", ty, "Int", 0)
+}
+
+HudFrameEnd() {
+    DllCall("gdiplus\GdipResetWorldTransform", "Ptr", HudG)
+    DllCall("gdiplus\GdipResetClip", "Ptr", HudG)
+}
+
+; Where the HUD window goes. (ex, ey) = expanded position, always fully on screen; sr / sb = which side of the
+; screen the panel leans to (the island grows from there); (cx, cy) = window position at which the collapsed
+; pill sits on the nearest screen edge.
+HudLayout(&ex, &ey, &sr, &sb, &cx, &cy) {
+    s := HudScale
+    M := 16 * s
+    got := false
+    if (HudX != "") {
+        mx := HudX + HudSW / 2
+        my := HudY + HudSH / 2
+        Loop MonitorGetCount() {
+            MonitorGetWorkArea(A_Index, &l, &t, &r, &b)
+            if (mx >= l && mx < r && my >= t && my < b) {
+                got := true
+                break
+            }
+        }
+        if !got
+            ActiveMonitorArea(&l, &t, &r, &b)
+        ex := HudX
+        ey := HudY
+    } else {
+        ActiveMonitorArea(&l, &t, &r, &b)
+        pos := StrLower(Setting("OverlayPos", "bottom-right"))
+        ex := InStr(pos, "left") ? l + Round(8 * s) : r - HudSW - Round(8 * s)
+        ey := InStr(pos, "top") ? t + Round(8 * s) : b - HudSH - Round(8 * s)
+    }
+    ex := Min(Max(ex, l + 4 * s - M), r - HudSW - 4 * s + M)     ; the whole panel stays visible
+    ey := Min(Max(ey, t + 4 * s - M), b - HudSH - 4 * s + M)
+    sr := (ex + HudSW / 2 > (l + r) / 2)
+    sb := (ey + HudSH / 2 > (t + b) / 2)
+    ; the pill: flush with the nearest edge (left / right, or top / bottom when that one is closer)
+    Wp := 380 * s
+    Hp := 56 * s
+    oxp := sr ? HudSW - M - Wp : M                                ; pill position inside the surface
+    oyp := sb ? HudSH - M - Hp : M
+    pcx := ex + HudSW / 2
+    pcy := ey + HudSH / 2
+    dH := Min(pcx - l, r - pcx)
+    dV := Min(pcy - t, b - pcy)
+    gap := 8 * s
+    if (dH <= dV) {
+        px := sr ? r - gap - Wp : l + gap
+        py := ey + oyp
+    } else {
+        px := ex + oxp
+        py := sb ? b - gap - Hp : t + gap
+    }
+    cx := px - oxp
+    cy := py - oyp
 }
 
 HudPresent() {
     if !HudHwnd
         return
-    s := HudScale
-    ActiveMonitorArea(&l, &t, &r, &b)
-    pos := StrLower(Setting("OverlayPos", "bottom-right"))
-    x := InStr(pos, "left") ? l + Round(8 * s) : r - HudSW - Round(8 * s)
-    y := InStr(pos, "top") ? t + Round(8 * s) : b - HudSH - Round(8 * s)
-    if (HudX != "") {
-        x := HudX
-        y := HudY
-    }
+    HudLayout(&ex, &ey, &sr, &sb, &cx, &cy)
+    k := (Theme = "compact") ? 0.0 : Min(1.0, Max(0.0, Morph))
+    x := Round(ex + (cx - ex) * k)       ; the window travels to the edge while the panel shrinks
+    y := Round(ey + (cy - ey) * k)
     pt := Buffer(8)
     sz := Buffer(8)
     src := Buffer(8, 0)
@@ -1330,12 +1573,59 @@ HudSavePng(path) {
     return r
 }
 
+; ---- first-run welcome (also in the tray: "How it works") ----
+ShowWelcome(*) {
+    g := Gui("+AlwaysOnTop", "MacroPad profiles")
+    g.BackColor := "11151B"
+    g.MarginX := 26
+    g.MarginY := 20
+    g.SetFont("s15 cE6EDF3", "Segoe UI Semibold")
+    g.Add("Text", , "Welcome to MacroPad profiles")
+    g.SetFont("s10 cB8C0CC", "Segoe UI")
+    g.Add("Text", "w460 y+12", "Keys 1-3 and the knob do whatever the active profile says. The HUD shows what, and the dots at the bottom show which profile is on.")
+    g.Add("Text", "w460 y+12", "•  Turn the knob: the left / right action (volume, zoom, ...).`n•  Press the knob: its own action (e.g. mute).`n•  Hold the knob: Shift layer. Press a key while holding for a second action. Release without a key: next profile.`n•  Double-tap K1-K3: an extra action, where a profile defines one.`n•  Click the HUD: keys, knob and profile dots work like the pad.`n•  Drag the HUD anywhere, right click puts it back.`n•  Tray icon: profiles, themes, settings, flashing the pad.")
+    b := g.Add("Button", "Default w120 y+20", "Got it")
+    b.OnEvent("Click", WelcomeClose.Bind(g))
+    g.OnEvent("Close", WelcomeClose.Bind(g))
+    g.Show()
+}
+
+WelcomeClose(g, *) {
+    try FileAppend(A_Now, WelcomeMark)
+    g.Destroy()
+}
+
 ; ---- drag the HUD with the left button; right click puts it back in its corner ----
+HudHitAt(x, y) {
+    for h in HudHits
+        if (x >= h[1] && x < h[3] && y >= h[2] && y < h[4])
+            return h[5]
+    return ""
+}
+
+HudClick(hit) {
+    if (hit = "EXPAND")
+        HudShow()
+    else if (SubStr(hit, 1, 2) = "P:")
+        SetProfile(SubStr(hit, 3))
+    else
+        Press(hit)                      ; K1-K3, L, R, C: same as the physical control
+}
+
 HudMouse(wParam, lParam, msg, hwnd) {
     global HudDragging, HudX, HudY
     if (hwnd != HudHwnd)
         return
     if (msg = 0x201) {
+        hit := HudHitAt(lParam & 0xFFFF, (lParam >> 16) & 0xFFFF)
+        if (hit != "") {                ; a click on a key / knob / dot / pill
+            KeyWait("LButton")
+            WinGetPos(&wx, &wy, , , "ahk_id " hwnd)
+            MouseGetPos(&mx, &my)
+            if (HudHitAt(mx - wx, my - wy) = hit)
+                HudClick(hit)
+            return 0
+        }
         HudDragging := true
         HudShow()
         PostMessage(0xA1, 2, 0, , "ahk_id " hwnd)      ; WM_NCLBUTTONDOWN on HTCAPTION: the system move loop
@@ -1374,8 +1664,10 @@ HudShow() {
         return
     if (!HudFullscreen && IsFullscreen())
         return
-    global LastShow
+    global LastShow, Collapsed
     LastShow := A_TickCount
+    Collapsed := false
+    SetTimer(HudHideFn, 0)
     SampleAudio()                  ; fresh audio state for the play / pause icon
     HudTarget := 255
     SetTimer(HudIdleFn, -HudAutoHideMs)
@@ -1389,8 +1681,24 @@ HudIdleFn() {
         SetTimer(HudIdleFn, -HudAutoHideMs)
         return
     }
-    HudTarget := (HudMode = "pinned") ? HudIdle : 0
+    global Collapsed
+    Collapsed := HudCollapse            ; idle: the panel shrinks into the pill first
+    if (HudMode = "pinned") {
+        HudTarget := HudIdle
+    } else if HudCollapse {
+        SetTimer(HudHideFn, -750)       ; auto mode: the pill disappears once the shrink has settled
+    } else {
+        HudTarget := 0
+    }
     SetTimer(HudTick, 15)
+}
+
+HudHideFn() {
+    global HudTarget
+    if (Collapsed && !Shifted && !HudDragging && HudMode != "pinned") {
+        HudTarget := 0
+        SetTimer(HudTick, 15)
+    }
 }
 
 HudApplyMode() {
@@ -1425,8 +1733,19 @@ HudProgress(p) {
 }
 
 HudTick() {
-    global HudAlpha, KnobAng
+    global HudAlpha, KnobAng, Morph, MorphV
     busy := false
+    ; Dynamic-Island style: the panel springs between full size and pill (slight overshoot)
+    tgt := Collapsed ? 1.0 : 0.0
+    dm := tgt - Morph
+    if (Abs(dm) > 0.002 || Abs(MorphV) > 0.002) {
+        MorphV := MorphV * 0.62 + dm * 0.14
+        Morph += MorphV
+        busy := true
+    } else {
+        Morph := tgt
+        MorphV := 0.0
+    }
     d := HudTarget - HudAlpha
     if (Abs(d) > 1) {
         HudAlpha += d * 0.28
@@ -1444,6 +1763,11 @@ HudTick() {
     for k, t in FlashT
         if (A_TickCount - t < 270)
             busy := true
+    for k, t in IconT
+        if (A_TickCount - t < 240)
+            busy := true
+    if (A_TickCount - ProfAnimT < 470)
+        busy := true
     if (LongProg > 0 || A_TickCount - LastTick < 1300)
         busy := true
     HudRender()
@@ -1557,6 +1881,7 @@ BuildTray() {
         SizeMenu.Add(sz "%", ((p, *) => SetHudSize(p)).Bind(sz))
     A_TrayMenu.Add("HUD size", SizeMenu)
     A_TrayMenu.Add("Reset HUD position", (*) => (HudResetPos()))
+    A_TrayMenu.Add("How it works…", ShowWelcome)
     AccentMenu := Menu()
     for a in ["profile", "app", "wallpaper"]
         AccentMenu.Add(a, ((name, *) => SetAccentSource(name)).Bind(a))
@@ -2508,6 +2833,7 @@ HudSize       := Integer(Setting("HudSize", "85"))
 RepeatDelay   := Integer(Setting("RepeatDelayMs", "400"))
 RepeatMs      := Integer(Setting("RepeatMs", "80"))
 AccentSource  := StrLower(Setting("AccentSource", "profile"))
+HudCollapse   := (Setting("HudCollapse", "1") != "0")
 if RegExMatch(Setting("PadId", ""), "^([0-9a-fA-F]{4}):([0-9a-fA-F]{4})$", &pm)
     PadVidPid := "VID_" StrUpper(pm[1]) "&PID_" StrUpper(pm[2])
 Profile       := ProfileOrder[1]
@@ -2525,6 +2851,8 @@ BuildTray()
 UpdateTray()
 HudInit()
 HudApplyMode()
+if !FileExist(WelcomeMark)
+    SetTimer(ShowWelcome, -1500)
 PadCheck()
 UpdateTray()
 ; the pad is re-checked when Windows reports a device change (and every 30 s as a safety net)
