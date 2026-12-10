@@ -25,6 +25,29 @@ $tmp = "$Out.tmp"
 
 function Clean([string]$s) { ($s -replace '[\r\n]+', ' ').Trim() }
 
+$null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+$streamType = [Windows.Storage.Streams.IRandomAccessStreamWithContentType]
+$null = [Windows.Storage.Streams.IInputStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
+$asStream = [System.IO.WindowsRuntimeStreamExtensions].GetMethod('AsStreamForRead', [Type[]]@([Windows.Storage.Streams.IInputStream]))
+$artTmp = "$Out.art.tmp"
+$artKey = ''; $artHas = $false; $artTries = 0; $artVer = 0; $artCur = 0
+
+# the cover of the current track, written next to the state file ("art=<n>" says which version is current)
+function Save-Art($props) {
+    try {
+        $ref = $props.Thumbnail
+        if (-not $ref) { return $false }
+        $st = Await ($ref.OpenReadAsync()) $streamType
+        $rs = $asStream.Invoke($null, @($st))
+        $ms = New-Object System.IO.MemoryStream
+        $rs.CopyTo($ms); $rs.Dispose()
+        if ($ms.Length -lt 100) { return $false }
+        [IO.File]::WriteAllBytes($artTmp, $ms.ToArray())
+        Move-Item -Force $artTmp "$Out.art"
+        return $true
+    } catch { return $false }
+}
+
 $lastKey = ''      # session + duration: the (costly) media properties are only re-read when this changes
 $props = $null
 $n = 0
@@ -43,6 +66,11 @@ while ($true) {
             if ($key -ne $lastKey -or $n % 8 -eq 0 -or -not $props) {
                 $props = Await ($s.TryGetMediaPropertiesAsync()) $propType
                 $lastKey = $key
+                $tk = "$($props.Title)|$($props.Artist)"
+                if ($tk -ne $artKey) { $artKey = $tk; $artHas = $false; $artTries = 0; $artCur = 0 }
+                if (-not $artHas -and $artTries -lt 6) {
+                    if (Save-Art $props) { $artVer++; $artCur = $artVer; $artHas = $true } else { $artTries++ }
+                }
             }
             $pos = ($tl.Position - $tl.StartTime).TotalSeconds
             if ($state -eq 'Playing') { $pos += ([DateTimeOffset]::Now - $tl.LastUpdatedTime).TotalSeconds }
@@ -54,6 +82,7 @@ while ($true) {
                 "artist=$(Clean $props.Artist)",
                 "pos=$([math]::Round($pos, 1).ToString([Globalization.CultureInfo]::InvariantCulture))",
                 "dur=$([math]::Round($dur, 1).ToString([Globalization.CultureInfo]::InvariantCulture))",
+                "art=$artCur",
                 "app=$($s.SourceAppUserModelId)"
             )
         }

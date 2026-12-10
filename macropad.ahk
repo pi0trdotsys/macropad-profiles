@@ -97,6 +97,15 @@ MediaTick     := 0
 MediaChk      := 0
 MediaUsedT    := 0
 MediaTouch    := 0
+ArtBmp        := 0
+ArtVer        := 0
+ArtColor      := -1
+PosDisp       := -1.0
+VolDisp       := -1.0
+WG            := ""
+VolShowT      := 0
+ExpandT       := 0
+AlbumArt      := true
 LastShow      := 0
 HudX          := ""            ; dragged position (empty = the corner from OverlayPos)
 HudY          := ""
@@ -137,7 +146,10 @@ KnobTarget    := 0.0
 LongProg      := 0.0
 GdipToken     := 0
 FontCache     := Map()
+GlyphCache    := Map()
 FmtCache      := Map()
+FontRegular   := ""
+FontSemi      := ""
 HudMenu       := ""
 
 ; ---------------- INI PARSER (UTF-8 safe) ----------------
@@ -311,18 +323,20 @@ SettingBool(name, default) {
     return (v = "1" || v = "true" || v = "yes" || v = "on")
 }
 
-AccentOf(profile) {
-    if (profile = Profile && AccentSource != "profile" && GdipToken) {
+AccentOf(pname) {
+    if (pname = Profile && ArtColor >= 0 && AlbumArt && Media.Count && HasVolume())
+        return ArtColor
+    if (pname = Profile && AccentSource != "profile" && GdipToken) {
         dyn := (AccentSource = "app") ? AppAccent() : WallAccent()
         if (dyn >= 0)
             return dyn
     }
-    sec := Cfg[profile]
+    sec := Cfg[pname]
     if (sec.Has("Accent") && RegExMatch(sec["Accent"], "i)^#?([0-9a-f]{6})$", &m))
         return Integer("0x" m[1])
     idx := 1
     for i, n in ProfileOrder
-        if (n = profile)
+        if (n = pname)
             idx := i
     return Integer("0x" Palette[Mod(idx - 1, Palette.Length) + 1])
 }
@@ -545,8 +559,62 @@ MediaRead() {
             m[SubStr(A_LoopField, 1, p - 1)] := SubStr(A_LoopField, p + 1)
     }
     Media := m
+    av := m.Has("art") ? Integer(m["art"]) : 0
+    if (av != ArtVer)
+        ArtLoad(av)
 }
 
+; the cover written by media-helper.ps1: square-cropped copy in memory, plus its dominant colour
+ArtLoad(ver) {
+    global ArtBmp, ArtVer, ArtColor
+    ArtVer := ver
+    if ArtBmp {
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", ArtBmp)
+        ArtBmp := 0
+    }
+    ArtColor := -1
+    if (ver <= 0 || !GdipToken || !AlbumArt)
+        return
+    try {
+        src := 0
+        DllCall("gdiplus\GdipCreateBitmapFromFile", "WStr", MediaFile ".art", "Ptr*", &src)
+        if !src
+            return
+        iw := 0
+        ih := 0
+        DllCall("gdiplus\GdipGetImageWidth", "Ptr", src, "UInt*", &iw)
+        DllCall("gdiplus\GdipGetImageHeight", "Ptr", src, "UInt*", &ih)
+        side := Min(iw, ih)
+        dst := 0
+        DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", 96, "Int", 96, "Int", 0, "Int", 0x26200A, "Ptr", 0, "Ptr*", &dst)
+        gr := 0
+        DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", dst, "Ptr*", &gr)
+        DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", gr, "Int", 7)
+        DllCall("gdiplus\GdipDrawImageRectRectI", "Ptr", gr, "Ptr", src, "Int", 0, "Int", 0, "Int", 96, "Int", 96, "Int", (iw - side) // 2, "Int", (ih - side) // 2, "Int", side, "Int", side, "Int", 2, "Ptr", 0, "Ptr", 0, "Ptr", 0)
+        DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", src)
+        ArtBmp := dst
+        ArtColor := SampleColor(dst)
+        if (ArtColor >= 0) {             ; grey covers say nothing: keep the profile colour
+            cr := (ArtColor >> 16) & 255, cg := (ArtColor >> 8) & 255, cb := ArtColor & 255
+            if ((Max(cr, cg, cb) - Min(cr, cg, cb)) < 40)
+                ArtColor := -1
+        }
+    }
+}
+
+; rounded cover thumbnail: the 96 px copy as a texture brush
+DrawArt(x, y, size, r) {
+    path := RoundPath(x, y, size, size, r)
+    br := 0
+    DllCall("gdiplus\GdipCreateTexture", "Ptr", ArtBmp, "Int", 0, "Ptr*", &br)
+    DllCall("gdiplus\GdipScaleTextureTransform", "Ptr", br, "Float", size / 96, "Float", size / 96, "Int", 0)
+    DllCall("gdiplus\GdipTranslateTextureTransform", "Ptr", br, "Float", x, "Float", y, "Int", 1)
+    DllCall("gdiplus\GdipFillPath", "Ptr", HudG, "Ptr", br, "Ptr", path)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    StrokeRound(Col(0x22, 0xFFFFFF), 1, x, y, size, size, r)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+}
 NowPlaying() {
     if (Media.Count = 0 || !Media.Has("state"))
         return false
@@ -570,7 +638,7 @@ FmtTime(sec) {
     return Format("{}:{:02}", sec // 60, Mod(sec, 60))
 }
 
-FitText(text, px, maxW, style := 0, fam := "Segoe UI") {
+FitText(text, px, maxW, style := 0, fam := "") {
     w := TextW(text, px, style, fam)
     if (w <= maxW)
         return text
@@ -992,6 +1060,37 @@ FillRound(argb, x, y, w, h, r) {
     DllCall("gdiplus\GdipDeletePath", "Ptr", path)
 }
 
+FillRoundGrad(argb1, argb2, x, y, w, h, r) {
+    path := RoundPath(x, y, w, h, r)
+    p1 := Buffer(8)
+    p2 := Buffer(8)
+    NumPut("Float", x, p1, 0)
+    NumPut("Float", y, p1, 4)
+    NumPut("Float", x, p2, 0)
+    NumPut("Float", y + h, p2, 4)
+    br := 0
+    DllCall("gdiplus\GdipCreateLineBrush", "Ptr", p1, "Ptr", p2, "UInt", argb1, "UInt", argb2, "Int", 0, "Ptr*", &br)
+    DllCall("gdiplus\GdipFillPath", "Ptr", HudG, "Ptr", br, "Ptr", path)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+}
+
+HLine(argb, width, x1, x2, y) {
+    pen := GPen(argb, width)
+    DllCall("gdiplus\GdipDrawLine", "Ptr", HudG, "Ptr", pen, "Float", x1, "Float", y, "Float", x2, "Float", y)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+}
+
+; press spring: 1 right at the press, swings slightly past 0 on the way back
+PressD(btn) {
+    if !FlashT.Has(btn)
+        return 0.0
+    t := (A_TickCount - FlashT[btn]) / 420
+    if (t <= 0)
+        return 1.0
+    return (t >= 1) ? 0.0 : Exp(-6 * t) * Cos(13 * t)
+}
+
 StrokeRound(argb, width, x, y, w, h, r) {
     path := RoundPath(x, y, w, h, r)
     pen := GPen(argb, width)
@@ -1045,26 +1144,79 @@ GFmt(align, valign, flags := 0) {
     return fmt
 }
 
+; Windows 11 ships Segoe UI Variable (optical sizes); older systems fall back to Segoe UI
+UIFont(semi := false) {
+    global FontRegular, FontSemi
+    if (FontRegular = "") {
+        FontRegular := "Segoe UI"
+        FontSemi := "Segoe UI Semibold"
+        for pair in [["Segoe UI Variable Text", "Segoe UI Variable Display Semibold"]] {
+            a := 0
+            b := 0
+            DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", pair[1], "Ptr", 0, "Ptr*", &a)
+            DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", pair[2], "Ptr", 0, "Ptr*", &b)
+            if (a && b) {
+                FontRegular := pair[1]
+                FontSemi := pair[2]
+            }
+        }
+    }
+    return semi ? FontSemi : FontRegular
+}
+
+; Digits in cells of equal width, so a changing number does not make the text around it jump.
+; real advance of a character: GDI+ pads every measured string, so measure "cc" minus "c"
+GlyphAdv(ch, px, style, fam) {
+    key := ch "|" Round(px, 1) "|" style "|" fam
+    if GlyphCache.Has(key)
+        return GlyphCache[key]
+    one := TextW(ch, px, style, fam)
+    adv := TextW(ch ch, px, style, fam) - one
+    GlyphCache[key] := [adv, (one - adv) / 2]
+    return GlyphCache[key]
+}
+
+GTextTab(text, x, y, w, h, px, argb, style := 0, align := 0, valign := 1) {
+    fam := UIFont()
+    cell := GlyphAdv("0", px, style, fam)[1]
+    tot := 0
+    for ch in StrSplit(text)
+        tot += IsDigit(ch) ? cell : GlyphAdv(ch, px, style, fam)[1]
+    cx := (align = 0) ? x : (align = 1 ? x + (w - tot) / 2 : x + w - tot)
+    for ch in StrSplit(text) {
+        g := GlyphAdv(ch, px, style, fam)
+        if (ch != " ") {
+            ; digits are centred in their cell, other characters sit at their natural place
+            ox := IsDigit(ch) ? (cell - g[1]) / 2 : 0
+            GText(ch, cx + ox - g[2], y, g[1] + 12, h, px, argb, style, 0, valign, fam)
+        }
+        cx += IsDigit(ch) ? cell : g[1]
+    }
+}
 ; align: 0 left 1 center 2 right   valign: 0 top 1 middle 2 bottom   style: 0 regular 1 bold
-GText(text, x, y, w, h, px, argb, style := 0, align := 0, valign := 1, fam := "Segoe UI") {
+GText(text, x, y, w, h, px, argb, style := 0, align := 0, valign := 1, fam := "", flags := 0) {
+    if (fam = "")
+        fam := UIFont()
     rc := Buffer(16)
     NumPut("Float", x, rc, 0)
     NumPut("Float", y, rc, 4)
     NumPut("Float", w, rc, 8)
     NumPut("Float", h, rc, 12)
     br := GBrush(argb)
-    DllCall("gdiplus\GdipDrawString", "Ptr", HudG, "WStr", text, "Int", -1, "Ptr", GFont(fam, px, style), "Ptr", rc, "Ptr", GFmt(align, valign), "Ptr", br)
+    DllCall("gdiplus\GdipDrawString", "Ptr", HudG, "WStr", text, "Int", -1, "Ptr", GFont(fam, px, style), "Ptr", rc, "Ptr", GFmt(align, valign, flags), "Ptr", br)
     DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
 }
 
-TextW(text, px, style := 0, fam := "Segoe UI") {
+TextW(text, px, style := 0, fam := "", flags := 0) {
+    if (fam = "")
+        fam := UIFont()
     rc := Buffer(16, 0)
     out := Buffer(16, 0)
     NumPut("Float", 4000, rc, 8)
     NumPut("Float", 100, rc, 12)
     cp := 0
     ln := 0
-    DllCall("gdiplus\GdipMeasureString", "Ptr", HudG, "WStr", text, "Int", -1, "Ptr", GFont(fam, px, style), "Ptr", rc, "Ptr", GFmt(0, 1), "Ptr", out, "Int*", &cp, "Int*", &ln)
+    DllCall("gdiplus\GdipMeasureString", "Ptr", HudG, "WStr", text, "Int", -1, "Ptr", GFont(fam, px, style), "Ptr", rc, "Ptr", GFmt(0, 1, flags), "Ptr", out, "Int*", &cp, "Int*", &ln)
     return NumGet(out, 8, "Float")
 }
 
@@ -1130,7 +1282,7 @@ CurrentMute() {
 ; ---- the HUD itself ----
 HudRender() {
     Critical                            ; timers must not swap Media / state under a half-drawn frame
-    global PulseNeed, ProfPrev, ProfFrom, ProfAnimT, HudHits
+    global PulseNeed, ProfPrev, ProfFrom, ProfAnimT, HudHits, PosDisp, VolDisp
     hits := []                          ; clickable areas of this frame (window pixels)
     s := HudScale
     M := 16 * s
@@ -1185,7 +1337,11 @@ HudRender() {
         FillRound(Col(light ? 7 : 9, 0), ox - grow, oy - grow + 5 * s, PW + 2 * grow, PH + 2 * grow, r0 + grow)
     }
     ; panel
-    FillRound(Col(panelA, panelC), ox, oy, PW, PH, r0)
+    ; panel: a soft light from the top (strongest on the glass theme)
+    gl := (Theme = "glass") ? 0.16 : (light ? 0.0 : 0.035)
+    FillRoundGrad(Col(panelA, Lerp(panelC, white, gl)), Col(panelA, panelC), ox, oy, PW, PH, r0)
+    if (Theme = "glass")
+        HLine(Col(0x50, 0xFFFFFF), 1 * s, ox + r0, ox + PW - r0, oy + 1 * s)
 
     drawFull := !perm && mc < 0.55
     if drawFull {
@@ -1198,7 +1354,7 @@ HudRender() {
     FillCircle(Col(0x22, accent), dx, dy, 11 * s)
     FillCircle(Col(0x44, accent), dx, dy, 8.5 * s)
     FillCircle(Col(0xFF, accent), dx, dy, 5.5 * s)
-    GText(Profile, M + 46 * s, M + 22 * s, 230 * s, 28 * s, 18 * s * pz, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
+    GText(Profile, M + 46 * s, M + 22 * s, 230 * s, 28 * s, 18 * s * pz, Col(0xFF, ink), 0, 0, 1, UIFont(true))
 
     chipRight := M + W - 22 * s
     if (mode != "" || Shifted) {
@@ -1215,7 +1371,7 @@ HudRender() {
         cw := TextW(cmd, 12 * s, 0, "Consolas") + 22 * s
         cx := chipRight - cw
         FillRound(Col(0x16, white), cx, M + 25 * s, cw, 22 * s, 11 * s)
-        GText(cmd, cx, M + 25 * s, cw, 22 * s, 12 * s, Col(0xFF, ink), 0, 1, 1, "Consolas")
+        GText(cmd, cx, M + 25 * s, cw, 22 * s, 12.5 * s, Col(0xFF, ink), 0, 1, 1, "Consolas")
     }
 
     ; body: three keycaps
@@ -1238,9 +1394,16 @@ HudRender() {
             PulseNeed := true
             bgc := Lerp(bgc, ov, 0.10 + 0.12 * (0.5 + 0.5 * Sin(A_TickCount / 330)))
         }
-        FillRound(Col(0xFF, bgc), kx, yb, 78 * s, 68 * s, 12 * s)
-        StrokeRound(Col(0x30, Lerp(white, accent, f)), 1.1 * s, kx, yb, 78 * s, 68 * s, 12 * s)
-        GText(A_Index, kx + 9 * s, yb + 5 * s, 16 * s, 14 * s, 10 * s, Col(0xB0, Lerp(muted, white, f)), 0, 0, 1)
+        pd := PressD(btn)                ; spring: dips when pressed, rebounds a little
+        kw := 78 * s * (1 - 0.07 * pd)
+        kh := 68 * s * (1 - 0.07 * pd)
+        kxs := kx + (78 * s - kw) / 2
+        kys := yb + (68 * s - kh) / 2 + 1.5 * s * pd
+        FillRound(Col(Round(0x34 * (1 - 0.5 * Max(0, pd))), 0), kxs, kys + (2.6 - 1.6 * Max(0, pd)) * s, kw, kh, 12 * s)   ; soft drop shadow
+        FillRoundGrad(Col(0xFF, Lerp(bgc, white, light ? 0.0 : 0.07)), Col(0xFF, Lerp(bgc, 0x000000, light ? 0.07 : 0.22)), kxs, kys, kw, kh, 12 * s)
+        StrokeRound(Col(0x30, Lerp(white, accent, f)), 1.1 * s, kxs, kys, kw, kh, 12 * s)
+        HLine(Col(light ? 0x00 : 0x30, 0xFFFFFF), 1 * s, kxs + 12 * s, kxs + kw - 12 * s, kys + 1.2 * s)   ; light catching the top edge
+        GText(A_Index, kx + 9 * s, yb + 5 * s, 16 * s, 14 * s, 10.5 * s, Col(0xB0, Lerp(muted, white, f)), 0, 0, 1)
         keyInk := Col(0xFF, Lerp(ink, 0x0B0F14, f * 0.85))
         if (ic != "") {
             DrawIconAnim(btn, ic, kx + 39 * s, yb + 28 * s, 26 * s, (ov >= 0 && f < 0.3) ? Col(0xFF, ov) : keyInk)
@@ -1260,9 +1423,23 @@ HudRender() {
     if hasVol {                         ; volume: 270 degree arc around the knob, gap at the bottom
         vol := CurrentVol()
         muted_ := CurrentMute()
+        if (VolDisp < 0 || Abs(vol - VolDisp) < 0.5) {
+            VolDisp := vol
+        } else {                        ; the arc glides to the new level
+            VolDisp += (vol - VolDisp) * 0.3
+            SetTimer(HudTick, 15)
+        }
         StrokeArc(Col(0x26, white), 3 * s, kcx, kcy, 46 * s, 135, 270)
-        if (vol > 0)
-            StrokeArc(Col(0xFF, muted_ ? 0x57606A : accent), 3 * s, kcx, kcy, 46 * s, 135, 2.7 * vol)
+        if (VolDisp > 0.2)
+            StrokeArc(Col(0xFF, muted_ ? 0x57606A : accent), 3 * s, kcx, kcy, 46 * s, 135, 2.7 * VolDisp)
+        ; ripples leave the knob when it is turned
+        for dir in ["L", "R"] {
+            if !FlashT.Has(dir)
+                continue
+            rt := (A_TickCount - FlashT[dir]) / 650
+            if (rt >= 0 && rt < 1)
+                StrokeCircle(Col(Round(0x60 * (1 - rt) ** 2), accent), 2 * s, kcx, kcy, (30 + 20 * rt) * s)
+        }
     }
     modes := ModeList(Profile)
     if (modes.Length = 0) {
@@ -1287,7 +1464,12 @@ HudRender() {
     FillCircle(Col(0xFF, Lerp(accent, white, 0.25)), kcx + 20 * s * Cos(rad), kcy + 20 * s * Sin(rad), 3 * s)
     knobInk := Col(0xFF, Lerp(ink, 0x0B0F14, fc * 0.85))
     kic := IconFor("C")
-    if (kic != "") {
+    vt := A_TickCount - VolShowT
+    if (hasVol && vt < 1300) {          ; right after a turn: the level as a big number instead of the icon
+        va := (vt < 1000) ? 255 : Round(255 * (1 - (vt - 1000) / 300))
+        GTextTab(muted_ ? "×" : vol, kcx - 26 * s, kcy - 14 * s, 52 * s, 28 * s, 21 * s, Col(va, ink), 1, 1, 1)
+        SetTimer(HudTick, 15)
+    } else if (kic != "") {
         kov := -1
         kic := AdaptIcon(kic, &kov)
         DrawIconAnim("C", kic, kcx, kcy, 20 * s, (kov >= 0 && fc < 0.3) ? Col(0xFF, kov) : knobInk)
@@ -1300,7 +1482,7 @@ HudRender() {
     ; row under the pad: volume bar (or a hint) on the left, knob direction labels on the right
     rowY := yb + 78 * s
     if hasVol {
-        GText(muted_ ? "MUTED" : "Volume " vol "%", M + 22 * s, rowY, 200 * s, 16 * s, 11 * s, Col(0xFF, muted_ ? muted : ink), 1, 0, 1)
+        GText(muted_ ? "MUTED" : "Volume " vol "%", M + 22 * s, rowY, 200 * s, 16 * s, 10.5 * s, Col(0xFF, muted_ ? muted : ink), 1, 0, 1)
     } else {
         GText(Shifted ? "release = next profile · or press a key" : "hold the knob: layer / next profile", M + 22 * s, rowY, 250 * s, 16 * s, 10.5 * s, Col(0xB0, muted), 0, 0, 1)
     }
@@ -1308,28 +1490,39 @@ HudRender() {
     hits.Push([M + 376 * s, rowY - 3 * s, M + 456 * s, rowY + 19 * s, "R"])
     fl := FlashAmt("L")
     fr := FlashAmt("R")
-    GText("‹ " LabelFor("L"), M + 282 * s, rowY, 80 * s, 16 * s, 11 * s, Col(0xFF, Lerp(muted, accent, fl)), 0, 2, 1)
-    GText(LabelFor("R") " ›", M + 376 * s, rowY, 80 * s, 16 * s, 11 * s, Col(0xFF, Lerp(muted, accent, fr)), 0, 0, 1)
+    GText("‹ " LabelFor("L"), M + 282 * s, rowY, 80 * s, 16 * s, 10.5 * s, Col(0xFF, Lerp(muted, accent, fl)), 0, 2, 1)
+    GText(LabelFor("R") " ›", M + 376 * s, rowY, 80 * s, 16 * s, 10.5 * s, Col(0xFF, Lerp(muted, accent, fr)), 0, 0, 1)
 
     ; now playing: title, artist and a progress bar (Media profile, only while something is loaded)
     if np {
         ty := M + 164 * s
-        room := W - 44 * s
-        tt := FitText(Media["title"], 13 * s, room, 1)
-        GText(tt, M + 22 * s, ty, room, 18 * s, 13 * s, Col(0xFF, ink), 1, 0, 1)
-        tw := TextW(tt, 13 * s, 1)
-        art := Media.Has("artist") ? Media["artist"] : ""
-        if (art != "" && room - tw > 70 * s)
-            GText(FitText(art, 12 * s, room - tw - 10 * s), M + 22 * s + tw + 10 * s, ty, room - tw - 10 * s, 18 * s, 12 * s, Col(0xFF, muted), 0, 0, 1)
+        tx := M + 22 * s
+        if ArtBmp {                     ; album cover on the left
+            DrawArt(tx, ty - 1 * s, 44 * s, 8 * s)
+            tx += 54 * s
+        }
+        room := W - 22 * s - tx
+        tt := FitText(Media["title"], 12.5 * s, room, 1)
+        GText(tt, tx, ty, room, 18 * s, 12.5 * s, Col(0xFF, ink), 1, 0, 1)
+        tw := TextW(tt, 12.5 * s, 1)
+        who := Media.Has("artist") ? Media["artist"] : ""
+        if (who != "" && room - tw > 70 * s)
+            GText(FitText(who, 12.5 * s, room - tw - 10 * s), tx + tw + 10 * s, ty, room - tw - 10 * s, 18 * s, 12.5 * s, Col(0xFF, muted), 0, 0, 1)
         dur := Media.Has("dur") ? Number(Media["dur"]) : 0
         if (dur > 0) {
             pos := MediaPos()
+            if (PosDisp < 0 || Abs(pos - PosDisp) < 1.6) {
+                PosDisp := pos
+            } else {                    ; a seek: glide to the new spot
+                PosDisp += (pos - PosDisp) * 0.25
+                SetTimer(HudTick, 15)
+            }
             by := ty + 25 * s
-            bx := M + 22 * s
+            bx := tx
             FillRound(Col(0x26, white), bx, by, room, 5 * s, 2.5 * s)
-            FillRound(Col(Media["state"] = "Playing" ? 0xFF : 0x90, accent), bx, by, Max(5 * s, room * pos / dur), 5 * s, 2.5 * s)
-            GText(FmtTime(pos), bx, by + 8 * s, 70 * s, 14 * s, 10 * s, Col(0xD0, muted), 0, 0, 1)
-            GText(FmtTime(dur), bx + room - 70 * s, by + 8 * s, 70 * s, 14 * s, 10 * s, Col(0xD0, muted), 0, 2, 1)
+            FillRound(Col(Media["state"] = "Playing" ? 0xFF : 0x90, accent), bx, by, Max(5 * s, room * PosDisp / dur), 5 * s, 2.5 * s)
+            GTextTab(FmtTime(pos), bx, by + 8 * s, 70 * s, 14 * s, 10.5 * s, Col(0xD0, muted), 0, 0, 1)
+            GTextTab(FmtTime(dur), bx + room - 70 * s, by + 8 * s, 70 * s, 14 * s, 10.5 * s, Col(0xD0, muted), 0, 2, 1)
         }
     }
 
@@ -1353,7 +1546,15 @@ HudRender() {
     ; connection status of the pad, bottom left
     sc := (PadPresent = 1) ? 0x3FB950 : (PadPresent = 0 ? 0xF85149 : muted)
     FillCircle(Col(0xFF, sc), M + 24 * s, py, 3.5 * s)
-    GText(PadPresent = 1 ? "Pad" : (PadPresent = 0 ? "Pad not found" : "Pad ?"), M + 32 * s, py - 8 * s, 120 * s, 16 * s, 10 * s, Col(0xD0, PadPresent = 0 ? sc : muted), 0, 0, 1)
+    GText(PadPresent = 1 ? "Pad" : (PadPresent = 0 ? "Pad not found" : "Pad ?"), M + 32 * s, py - 8 * s, 120 * s, 16 * s, 10.5 * s, Col(0xD0, PadPresent = 0 ? sc : muted), 0, 0, 1)
+    et := A_TickCount - ExpandT
+    if (!perm && et < 560) {            ; content arrives in three beats after the panel has grown
+        for band in [[0, 56 * s, 0], [56 * s, 94 * s, 90], [150 * s, Hf - 150 * s, 180]] {
+            ea := Min(1.0, Max(0.0, (et - band[3] - 60) / 200))
+            if (ea < 1)
+                FillRound(Col(Round(255 * (1 - ea)), panelC), M + 6 * s, M + band[1], W - 12 * s, band[2], 6 * s)
+        }
+    }
     HudFrameEnd()
     if (mc >= 0.5) {
         hits := []
@@ -1380,7 +1581,7 @@ HudRender() {
         recent := (A_TickCount - LastTick < 1300 && LastLabel != "")
         FillCircle(Col(0x22, accent), M + 24 * s, cy, 9 * s)
         FillCircle(Col(0xFF, accent), M + 24 * s, cy, 5 * s)
-        GText(Profile, M + 40 * s, M + 7 * s, 140 * s, 22 * s, 14.5 * s * pz, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
+        GText(Profile, M + 40 * s, M + 7 * s, 140 * s, 22 * s, 14.5 * s * pz, Col(0xFF, ink), 0, 0, 1, UIFont(true))
         sub := ""
         subCol := muted
         if Shifted {
@@ -1575,26 +1776,114 @@ HudSavePng(path) {
 
 ; ---- first-run welcome (also in the tray: "How it works") ----
 ShowWelcome(*) {
-    g := Gui("+AlwaysOnTop", "MacroPad profiles")
-    g.BackColor := "11151B"
-    g.MarginX := 26
-    g.MarginY := 20
-    g.SetFont("s15 cE6EDF3", "Segoe UI Semibold")
-    g.Add("Text", , "Welcome to MacroPad profiles")
-    g.SetFont("s10 cB8C0CC", "Segoe UI")
-    g.Add("Text", "w460 y+12", "Keys 1-3 and the knob do whatever the active profile says. The HUD shows what, and the dots at the bottom show which profile is on.")
-    g.Add("Text", "w460 y+12", "•  Turn the knob: the left / right action (volume, zoom, ...).`n•  Press the knob: its own action (e.g. mute).`n•  Hold the knob: Shift layer. Press a key while holding for a second action. Release without a key: next profile.`n•  Double-tap K1-K3: an extra action, where a profile defines one.`n•  Click the HUD: keys, knob and profile dots work like the pad.`n•  Drag the HUD anywhere, right click puts it back.`n•  Tray icon: profiles, themes, settings, flashing the pad.")
-    b := g.Add("Button", "Default w120 y+20", "Got it")
-    b.OnEvent("Click", WelcomeClose.Bind(g))
-    g.OnEvent("Close", WelcomeClose.Bind(g))
-    g.Show()
+    global WG, WGpic, WGtitle, WGtext, WGcount, WGnext, WGback, WGstep
+    if IsObject(WG) {
+        WG.Show()
+        return
+    }
+    WGstep := 1
+    WG := Gui("+AlwaysOnTop", "MacroPad profiles")
+    WG.BackColor := "11151B"
+    WG.MarginX := 28
+    WG.MarginY := 22
+    WG.SetFont("s9 c8B949E", UIFont())
+    WGcount := WG.Add("Text", "w480", "")
+    WGpic := WG.Add("Picture", "xm w480 h273", "")
+    WG.SetFont("s15 cFFFFFF", UIFont(true))
+    WGtitle := WG.Add("Text", "xm w480 y+14", "")
+    WG.SetFont("s10 cB8C0CC", UIFont())
+    WGtext := WG.Add("Text", "xm w480 h66 y+4", "")
+    WGback := WG.Add("Button", "xm w100 y+16", "Back")
+    WGnext := WG.Add("Button", "x+10 w120 Default", "Next")
+    WGback.OnEvent("Click", WelcomeGo.Bind(-1))
+    WGnext.OnEvent("Click", WelcomeGo.Bind(1))
+    WG.OnEvent("Close", WelcomeClose)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", WG.Hwnd, "Int", 20, "Int*", 1, "Int", 4)
+    for c in [WGback, WGnext]
+        try DllCall("uxtheme\SetWindowTheme", "Ptr", c.Hwnd, "Str", "DarkMode_Explorer", "Ptr", 0)
+    WelcomeShow()
+    WG.Show()
 }
 
-WelcomeClose(g, *) {
+WelcomeSteps() => [
+    ["The three keys", "K1, K2 and K3 do whatever the active profile says. The label shows what, and the icon follows the state: play / pause, muted, volume.", ["K1", "K2", "K3"]],
+    ["Turn the knob", "Left and right are the second pair of actions: volume, zoom, scroll. In the Media profile the ring around the knob is the volume.", ["L", "R", "C"]],
+    ["Press the knob", "A short press runs the knob's own action, for example mute. Profiles with modes use it to change the mode.", ["C"]],
+    ["Hold the knob", "Hold it for a moment: a ring fills and the Shift layer opens. Press a key meanwhile for a second action. Let go without pressing anything and the next profile is selected.", ["C"]],
+    ["Click, drag, dock", "Everything on the HUD is clickable, dots included. Drag it by an empty spot, right click puts it back. When idle it shrinks into a pill at the screen edge.", ["DOTS"]]
+]
+
+WelcomeGo(delta, *) {
+    global WGstep
+    WGstep += delta
+    if (WGstep > WelcomeSteps().Length) {
+        WelcomeClose()
+        return
+    }
+    WGstep := Max(1, WGstep)
+    WelcomeShow()
+}
+
+WelcomeShow() {
+    st := WelcomeSteps()[WGstep]
+    WGcount.Value := "STEP " WGstep " OF " WelcomeSteps().Length
+    WGtitle.Value := st[1]
+    WGtext.Value := st[2]
+    WGback.Enabled := (WGstep > 1)
+    WGnext.Text := (WGstep = WelcomeSteps().Length) ? "Got it" : "Next"
+    f := WelcomeImage(st[3])
+    if (f != "")
+        WGpic.Value := "*w" Round(480 * A_ScreenDPI / 96) " *h-1 " f
+}
+
+; the HUD, rendered with neutral demo values, with the parts that the step talks about lit up
+WelcomeImage(ids) {
+    global Profile, Media, HudFakeVol, Morph, Collapsed, HudBackdrop, ExpandT, VolDisp, WelcomeFile
+    old := [Profile, Media, HudFakeVol, Morph, Collapsed, HudBackdrop, ExpandT, VolDisp]
+    Profile := Cfg.Has("Media") ? "Media" : ProfileOrder[1]
+    Media := Map()
+    HudFakeVol := 42
+    Morph := 0.0
+    Collapsed := false
+    ExpandT := 0
+    VolDisp := -1.0
+    HudBackdrop := Col(0xFF, 0x11151B)
+    f := A_Temp "\macropad-welcome-" ids.Length "-" ids[1] ".png"
+    try {
+        HudRender()
+        accent := AccentOf(Profile)
+        for h in HudHits {
+            hit := false
+            for id in ids {
+                if (h[5] = id || (id = "DOTS" && SubStr(h[5], 1, 2) = "P:"))
+                    hit := true
+            }
+            if hit {
+                g := 4 * HudScale
+                FillRound(Col(0x26, accent), h[1] - g, h[2] - g, h[3] - h[1] + 2 * g, h[4] - h[2] + 2 * g, 14 * HudScale)
+                StrokeRound(Col(0xFF, Lerp(accent, 0xFFFFFF, 0.25)), 2.4 * HudScale, h[1] - g, h[2] - g, h[3] - h[1] + 2 * g, h[4] - h[2] + 2 * g, 14 * HudScale)
+            }
+        }
+        HudSavePng(f)
+    }
+    Profile := old[1]
+    Media := old[2]
+    HudFakeVol := old[3]
+    Morph := old[4]
+    Collapsed := old[5]
+    HudBackdrop := old[6]
+    ExpandT := old[7]
+    VolDisp := old[8]
+    HudRender()
+    return FileExist(f) ? f : ""
+}
+
+WelcomeClose(*) {
+    global WG
     try FileAppend(A_Now, WelcomeMark)
-    g.Destroy()
+    WG.Destroy()
+    WG := ""
 }
-
 ; ---- drag the HUD with the left button; right click puts it back in its corner ----
 HudHitAt(x, y) {
     for h in HudHits
@@ -1664,8 +1953,10 @@ HudShow() {
         return
     if (!HudFullscreen && IsFullscreen())
         return
-    global LastShow, Collapsed
+    global LastShow, Collapsed, ExpandT
     LastShow := A_TickCount
+    if Collapsed
+        ExpandT := A_TickCount
     Collapsed := false
     SetTimer(HudHideFn, 0)
     SampleAudio()                  ; fresh audio state for the play / pause icon
@@ -1712,10 +2003,12 @@ HudApplyMode() {
 }
 
 HudFlash(btn) {
-    global KnobTarget, LastLabel, LastTick
+    global KnobTarget, LastLabel, LastTick, VolShowT
     if (HudMode = "off")
         return
     FlashT[btn] := A_TickCount
+    if ((btn = "L" || btn = "R") && HasVolume())
+        VolShowT := A_TickCount
     LastLabel := (btn = "L" ? "‹ " : "") LabelFor(btn) (btn = "R" ? " ›" : "")
     LastTick := A_TickCount
     if (btn = "L")
@@ -1761,12 +2054,12 @@ HudTick() {
         KnobAng := KnobTarget
     }
     for k, t in FlashT
-        if (A_TickCount - t < 270)
+        if (A_TickCount - t < 660)
             busy := true
     for k, t in IconT
         if (A_TickCount - t < 240)
             busy := true
-    if (A_TickCount - ProfAnimT < 470)
+    if (A_TickCount - ProfAnimT < 470 || A_TickCount - ExpandT < 560)
         busy := true
     if (LongProg > 0 || A_TickCount - LastTick < 1300)
         busy := true
@@ -1847,7 +2140,7 @@ UpdateTray() {
         A_TrayMenu.Uncheck(n)
     A_TrayMenu.Check(Profile)
     SetCheck(A_TrayMenu, "Auto-switch by app", AutoSwitch)
-    SetCheck(A_TrayMenu, "Button preview (debug)", Debug)
+    SetCheck(ToolsMenu, "Button preview (debug)", Debug)
     SetCheck(HudMenu, "Auto-hide", HudMode = "auto")
     SetCheck(HudMenu, "Always visible", HudMode = "pinned")
     SetCheck(HudMenu, "Off", HudMode = "off")
@@ -1862,44 +2155,53 @@ UpdateTray() {
 }
 
 BuildTray() {
-    global HudMenu, ThemeMenu, AccentMenu, SizeMenu
+    global HudMenu, ThemeMenu, AccentMenu, SizeMenu, ToolsMenu
     A_TrayMenu.Delete()
     for n in ProfileOrder
         A_TrayMenu.Add(n, ((name, *) => SetProfile(name)).Bind(n))
     A_TrayMenu.Add()
+    A_TrayMenu.Add("Auto-switch by app", ToggleAuto)
+    A_TrayMenu.Add("Settings…", ShowSettings)
+    A_TrayMenu.Add()
+    ; Look: everything about how the HUD appears
+    LookMenu := Menu()
     HudMenu := Menu()
     HudMenu.Add("Auto-hide", (*) => SetHudMode("auto"))
     HudMenu.Add("Always visible", (*) => SetHudMode("pinned"))
     HudMenu.Add("Off", (*) => SetHudMode("off"))
-    A_TrayMenu.Add("HUD", HudMenu)
+    LookMenu.Add("Visibility", HudMenu)
     ThemeMenu := Menu()
     for t in ["dark", "light", "glass", "compact"]
         ThemeMenu.Add(t, ((name, *) => SetTheme(name)).Bind(t))
-    A_TrayMenu.Add("Theme", ThemeMenu)
+    LookMenu.Add("Theme", ThemeMenu)
     SizeMenu := Menu()
     for sz in [70, 85, 100]
         SizeMenu.Add(sz "%", ((p, *) => SetHudSize(p)).Bind(sz))
-    A_TrayMenu.Add("HUD size", SizeMenu)
-    A_TrayMenu.Add("Reset HUD position", (*) => (HudResetPos()))
-    A_TrayMenu.Add("How it works…", ShowWelcome)
+    LookMenu.Add("Size", SizeMenu)
     AccentMenu := Menu()
     for a in ["profile", "app", "wallpaper"]
         AccentMenu.Add(a, ((name, *) => SetAccentSource(name)).Bind(a))
-    A_TrayMenu.Add("Accent colour from", AccentMenu)
-    A_TrayMenu.Add("Auto-switch by app", ToggleAuto)
-    A_TrayMenu.Add("Button preview (debug)", ToggleDebug)
+    LookMenu.Add("Accent colour from", AccentMenu)
+    LookMenu.Add()
+    LookMenu.Add("Reset position", (*) => (HudResetPos()))
+    A_TrayMenu.Add("Look", LookMenu)
+    ; Tools: profiles, pad and diagnostics
+    ToolsMenu := Menu()
+    ToolsMenu.Add("Export current profile…", ExportProfile)
+    ToolsMenu.Add("Import profile…", ImportProfile)
+    ToolsMenu.Add()
+    ToolsMenu.Add("Flash pad…", FlashPad)
+    ToolsMenu.Add("Diagnostic report…", ShowReport)
+    ToolsMenu.Add("Button preview (debug)", ToggleDebug)
+    ToolsMenu.Add()
+    ToolsMenu.Add("Edit profiles.ini", (*) => Run('notepad.exe "' ConfigPath '"'))
+    ToolsMenu.Add("Check for updates", CheckUpdate)
+    A_TrayMenu.Add("Tools", ToolsMenu)
+    A_TrayMenu.Add("How it works…", ShowWelcome)
     A_TrayMenu.Add()
-    A_TrayMenu.Add("Settings…", ShowSettings)
-    A_TrayMenu.Add("Export current profile…", ExportProfile)
-    A_TrayMenu.Add("Import profile…", ImportProfile)
-    A_TrayMenu.Add("Flash pad…", FlashPad)
-    A_TrayMenu.Add("Diagnostic report…", ShowReport)
-    A_TrayMenu.Add("Check for updates", CheckUpdate)
-    A_TrayMenu.Add("Edit profiles.ini", (*) => Run('notepad.exe "' ConfigPath '"'))
     A_TrayMenu.Add("Reload", (*) => Reload())
     A_TrayMenu.Add("Exit", (*) => ExitApp())
 }
-
 SetTheme(t) {
     global Theme
     Theme := t
@@ -2437,7 +2739,7 @@ SettingsPreview() {
     HudBackdrop := oldBD
     HudRender()
     if FileExist(f) {
-        SGpic.Value := "*w460 *h-1 " f
+        SGpic.Value := "*w" Round(460 * A_ScreenDPI / 96) " *h-1 " f
         if (PreviewFile != "")
             try FileDelete(PreviewFile)
         PreviewFile := f
@@ -2445,38 +2747,91 @@ SettingsPreview() {
 }
 
 ShowSettings(*) {
-    global SG, SGp, SGl, SGacc, SGlv, SGact, SGlbl, SGapp, SGpic
+    global SG, SGp, SGl, SGacc, SGlv, SGact, SGlbl, SGapp, SGpic, SGnav, SGpages, SGth, SGsz, SGvis, SGas, SGcol, SGart, SGsnd, SGfs
     if IsObject(SG) {
         SG.Show()
         return
     }
     SG := Gui("+AlwaysOnTop", "MacroPad settings")
-    SG.SetFont("s10", "Segoe UI")
-    SG.AddText("xm", "Profile")
-    SGp := SG.AddDropDownList("x+8 w150", ProfileOrder)
-    SG.AddText("x+18", "Layer")
-    SGl := SG.AddDropDownList("x+8 w150")
-    SG.AddText("x+18", "App")
+    SG.BackColor := "11151B"
+    SG.MarginX := 0
+    SG.MarginY := 0
+    SG.SetFont("s15 cFFFFFF", UIFont(true))
+    SG.AddText("x24 y20 w140 BackgroundTrans", "MacroPad")
+    SG.SetFont("s10 cE6EDF3", UIFont())
+    ; sidebar
+    SGnav := []
+    for i, nm in ["Buttons", "Look", "Advanced"] {
+        c := SG.AddText("x12 y" (74 + (i - 1) * 42) " w152 h34 +0x200 Background11151B", "   " nm)
+        c.OnEvent("Click", SettingsNav.Bind(i))
+        SGnav.Push(c)
+    }
+    SG.AddText("x176 y0 w1 h640 Background232A33", "")
+    ; the live preview is always on top of every page
+    SGpic := SG.AddPicture("x200 y20 w460 h260", "")
+    SG.SetFont("s9 c8B949E", UIFont())
+    SG.AddText("x200 y286 w460 BackgroundTrans", "Live preview. It follows everything you change here.")
+    SG.SetFont("s10 cE6EDF3", UIFont())
+
+    ; page 1: the button editor
+    n0 := CtlCount()
+    SG.AddText("x200 y324 BackgroundTrans", "Profile")
+    SGp := SG.AddDropDownList("x+8 w140", ProfileOrder)
+    SG.AddText("x+16 BackgroundTrans", "Layer")
+    SGl := SG.AddDropDownList("x+8 w120")
+    SG.AddText("x+16 BackgroundTrans", "App")
     apps := ["(any app)"]
     if Cfg.Has("apps")
         for exe, p in Cfg["apps"]
             apps.Push(exe)
-    SGapp := SG.AddComboBox("x+8 w150 Choose1", apps)
-    SG.AddText("x+18", "Accent")
-    SGacc := SG.AddEdit("x+8 w80")
+    SGapp := SG.AddComboBox("x+8 w130 Choose1", apps)
+    SG.AddText("x+16 BackgroundTrans", "Accent")
+    SGacc := SG.AddEdit("x+8 w76")
     bAcc := SG.AddButton("x+6", "Set")
-    SGlv := SG.AddListView("xm w580 r6 -Multi", ["Button", "Action", "Label"])
-    SG.AddText("xm", "Action")
-    SGact := SG.AddEdit("x+8 w320")
-    SG.AddText("x+10", "Label")
-    SGlbl := SG.AddEdit("x+8 w110")
-    bApply := SG.AddButton("xm Default", "Apply")
+    SGlv := SG.AddListView("x200 y362 w700 r6 -Multi Background1B2028 cE6EDF3", ["Button", "Action", "Label"])
+    SG.AddText("x200 y+12 BackgroundTrans", "Action")
+    SGact := SG.AddEdit("x+8 w330")
+    SG.AddText("x+12 BackgroundTrans", "Label")
+    SGlbl := SG.AddEdit("x+8 w120")
+    bApply := SG.AddButton("x200 y+12 Default", "Apply")
     bClear := SG.AddButton("x+8", "Clear")
-    SG.AddText("x+16 w380 cGray", "Exact keys only. Per-app overrides: edit profiles.ini (tray).")
+    SG.SetFont("s9 c8B949E", UIFont())
+    SG.AddText("x+16 yp+6 w420 BackgroundTrans", "Exact keys only. Per-app overrides: edit profiles.ini (tray, Tools).")
+    SG.SetFont("s10 cE6EDF3", UIFont())
+    n1 := CtlCount()
+
+    ; page 2: look
+    SG.AddText("x200 y330 w120 BackgroundTrans", "Theme")
+    SGth := SG.AddDropDownList("x330 y326 w180", ["dark", "light", "glass", "compact"])
+    SG.AddText("x200 y372 w120 BackgroundTrans", "Size")
+    SGsz := SG.AddDropDownList("x330 y368 w180", ["70%", "85%", "100%"])
+    SG.AddText("x200 y414 w120 BackgroundTrans", "Visibility")
+    SGvis := SG.AddDropDownList("x330 y410 w180", ["Auto-hide", "Always visible", "Off"])
+    SG.AddText("x200 y456 w120 BackgroundTrans", "Accent from")
+    SGas := SG.AddDropDownList("x330 y452 w180", ["profile", "app", "wallpaper"])
+    SGth.Text := Theme
+    try SGsz.Choose(HudSize "%")
+    SGvis.Choose(HudMode = "pinned" ? 2 : (HudMode = "off" ? 3 : 1))
+    try SGas.Choose(AccentSource)
+    for c in [SGth, SGsz, SGvis, SGas]
+        c.OnEvent("Change", SettingsLook)
+    n2 := CtlCount()
+
+    ; page 3: advanced
+    SGcol := SG.AddCheckbox("x200 y328 w500 Checked" HudCollapse, "Shrink the pinned HUD into a pill when idle")
+    SGart := SG.AddCheckbox("x200 y364 w500 Checked" AlbumArt, "Take the accent colour from the album cover (Media profile)")
+    SGsnd := SG.AddCheckbox("x200 y400 w500 Checked" SoundOn, "Beep on profile change and long press")
+    SGfs := SG.AddCheckbox("x200 y436 w500 Checked" HudFullscreen, "Show the HUD over full-screen apps")
+    bIni := SG.AddButton("x200 y482 w160", "Edit profiles.ini")
+    bIni.OnEvent("Click", (*) => Run('notepad.exe "' ConfigPath '"'))
+    for pr in [[SGcol, "HudCollapse"], [SGart, "AlbumArt"], [SGsnd, "Sound"], [SGfs, "HudInFullscreen"]]
+        pr[1].OnEvent("Click", SettingsToggle.Bind(pr[2]))
+    n3 := CtlCount()
+
+    SGpages := [[n0, n1], [n1, n2], [n2, n3]]
     SGp.OnEvent("Change", SettingsFill)
     SGl.OnEvent("Change", SettingsRefresh)
     SGapp.OnEvent("Change", SettingsRefresh)
-    SGpic := SG.AddPicture("xm w460 h228", "")
     SGlv.OnEvent("ItemSelect", SettingsPick)
     bApply.OnEvent("Click", SettingsApply)
     bClear.OnEvent("Click", SettingsClear)
@@ -2485,10 +2840,82 @@ ShowSettings(*) {
     try SGp.Choose(Profile)
     if !SGp.Value
         SGp.Choose(1)
+    SettingsDark()
     SettingsFill()
-    SG.Show()
+    SettingsNav(1)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", SG.Hwnd, "Int", 20, "Int*", 1, "Int", 4)   ; dark title bar
+    SG.Show("w930 h620")
 }
 
+CtlCount() {
+    n := 0
+    for c in SG
+        n += 1
+    return n
+}
+
+; dark look for the standard controls
+SettingsDark() {
+    for c in SG {
+        theme := ""
+        switch c.Type {
+            case "DDL", "ComboBox", "Edit": theme := "DarkMode_CFD"
+            case "ListView", "Button", "CheckBox": theme := "DarkMode_Explorer"
+        }
+        if (theme != "")
+            try DllCall("uxtheme\SetWindowTheme", "Ptr", c.Hwnd, "Str", theme, "Ptr", 0)
+        if (c.Type = "Edit")
+            c.Opt("Background1B2028 cE6EDF3")
+    }
+    hdr := SendMessage(0x101F, 0, 0, SGlv)       ; LVM_GETHEADER: dark column header too
+    try DllCall("uxtheme\SetWindowTheme", "Ptr", hdr, "Str", "DarkMode_ItemsView", "Ptr", 0)
+    SendMessage(0x1001, 0, 0x28201B, SGlv)       ; LVM_SETBKCOLOR (BGR)
+    SendMessage(0x1026, 0, 0x28201B, SGlv)       ; LVM_SETTEXTBKCOLOR
+    SendMessage(0x1024, 0, 0xF3EDE6, SGlv)       ; LVM_SETTEXTCOLOR
+}
+
+SettingsNav(page, *) {
+    for i, c in SGnav {
+        c.Opt(i = page ? "Background232B36 cFFFFFF" : "Background11151B cB8C0CC")
+        c.Redraw()
+    }
+    idx := 0
+    for c in SG {
+        idx += 1
+        for k, r in SGpages {
+            if (idx > r[1] && idx <= r[2])
+                c.Visible := (k = page)
+        }
+    }
+}
+
+SettingsLook(ctrl, *) {
+    if (ctrl = SGth)
+        SetTheme(SGth.Text)
+    else if (ctrl = SGsz)
+        SetHudSize(Integer(StrReplace(SGsz.Text, "%")))
+    else if (ctrl = SGvis)
+        SetHudMode(SGvis.Value = 2 ? "pinned" : (SGvis.Value = 3 ? "off" : "auto"))
+    else if (ctrl = SGas)
+        SetAccentSource(SGas.Text)
+    SettingsPreview()
+}
+
+SettingsToggle(key, ctrl, *) {
+    global HudCollapse, AlbumArt, SoundOn, HudFullscreen
+    on := ctrl.Value
+    lines := ReadLines()
+    IniSetLines(lines, "settings", key, on ? "1" : "0")
+    CommitLines(lines)
+    switch key {
+        case "HudCollapse": HudCollapse := on
+        case "AlbumArt": AlbumArt := on
+        case "Sound": SoundOn := on
+        case "HudInFullscreen": HudFullscreen := on
+    }
+    HudShow()
+    SettingsPreview()
+}
 SettingsClose(*) {
     global SG
     SG.Destroy()
@@ -2834,6 +3261,7 @@ RepeatDelay   := Integer(Setting("RepeatDelayMs", "400"))
 RepeatMs      := Integer(Setting("RepeatMs", "80"))
 AccentSource  := StrLower(Setting("AccentSource", "profile"))
 HudCollapse   := (Setting("HudCollapse", "1") != "0")
+AlbumArt      := (Setting("AlbumArt", "1") != "0")
 if RegExMatch(Setting("PadId", ""), "^([0-9a-fA-F]{4}):([0-9a-fA-F]{4})$", &pm)
     PadVidPid := "VID_" StrUpper(pm[1]) "&PID_" StrUpper(pm[2])
 Profile       := ProfileOrder[1]
