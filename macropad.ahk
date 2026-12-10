@@ -74,6 +74,24 @@ HudSize       := 85            ; percent of the full size
 LastSound     := 0             ; tick of the last audible output (for the play / pause icon)
 AudioMeter    := 0
 AudioMeterT   := 0
+HudLock       := false         ; the HUD cannot be dragged
+HudCollapse   := true          ; pinned HUD shrinks to a pill when idle
+TextScale     := 1.0           ; 1.0 normal, 1.2 large text
+IconPrev      := Map()
+IconFrom      := Map()
+IconT         := Map()
+ProfPrev      := ""
+ProfAnimT     := 0
+PulseNeed     := false
+ForceFull     := false         ; settings preview: never collapse, never show now-playing
+MediaPid      := 0
+MediaFile     := A_Temp "\macropad-media.txt"
+Media         := Map()
+MediaRaw      := ""
+MediaTick     := 0
+MediaChk      := 0
+MediaUsedT    := 0
+MediaTouch    := 0
 LastShow      := 0
 HudX          := ""            ; dragged position (empty = the corner from OverlayPos)
 HudY          := ""
@@ -456,6 +474,105 @@ IconFor(btn) {
     if (RegExMatch(LabelRaw(btn), "^\[(\w+)\]", &m) && Icons.Has(m[1]))
         return m[1]
     return ""
+}
+
+; ---- now playing (title, artist, progress) from the Windows media session, read by a small PowerShell helper ----
+MediaEnsure() {
+    global MediaPid, MediaUsedT
+    MediaUsedT := A_TickCount
+    if (MediaPid && ProcessExist(MediaPid))
+        return
+    try {
+        FileInstall("scripts\media-helper.ps1", A_Temp "\macropad-media-helper.ps1", 1)
+        FileDelete(MediaFile)
+    }
+    try FileAppend("", MediaFile ".active")
+    try Run('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' A_Temp '\macropad-media-helper.ps1" -Out "' MediaFile '" -Parent ' ProcessExist(), , "Hide", &MediaPid)
+    SetTimer(MediaIdle, 30000)
+}
+
+MediaIdle() {
+    if (A_TickCount - MediaUsedT > 120000) {   ; nobody looked at the Media profile for two minutes
+        MediaKill()
+        SetTimer(MediaIdle, 0)
+    }
+}
+
+MediaKill(*) {
+    global MediaPid, Media, MediaRaw
+    if MediaPid {
+        try ProcessClose(MediaPid)
+        MediaPid := 0
+    }
+    Media := Map()
+    MediaRaw := ""
+}
+
+MediaRead() {
+    global Media, MediaRaw, MediaTick, MediaChk, MediaTouch
+    if (A_TickCount - MediaChk < 350)
+        return
+    MediaChk := A_TickCount
+    if (A_TickCount - MediaTouch > 2000) {     ; tells the helper to poll every second
+        MediaTouch := A_TickCount
+        try FileSetTime(A_Now, MediaFile ".active")
+    }
+    raw := ""
+    try {
+        if (DateDiff(A_Now, FileGetTime(MediaFile, "M"), "Seconds") > 12) {
+            Media := Map()                     ; stale file: the helper is gone
+            MediaRaw := ""
+            return
+        }
+        raw := FileRead(MediaFile, "UTF-8")
+    } catch {
+        Media := Map()
+        return
+    }
+    if (raw = MediaRaw)
+        return
+    MediaRaw := raw
+    MediaTick := A_TickCount
+    m := Map()
+    Loop Parse raw, "`n", "`r" {
+        p := InStr(A_LoopField, "=")
+        if p
+            m[SubStr(A_LoopField, 1, p - 1)] := SubStr(A_LoopField, p + 1)
+    }
+    Media := m
+}
+
+NowPlaying() {
+    if (Media.Count = 0 || !Media.Has("state"))
+        return false
+    if (Media["state"] != "Playing" && Media["state"] != "Paused")
+        return false
+    return HasVolume() && Media.Has("title") && Media["title"] != ""
+}
+
+MediaPos() {
+    pos := Media.Has("pos") ? Number(Media["pos"]) : 0
+    dur := Media.Has("dur") ? Number(Media["dur"]) : 0
+    if (Media["state"] = "Playing")
+        pos += (A_TickCount - MediaTick) / 1000
+    if (dur > 0 && pos > dur)
+        pos := dur
+    return pos
+}
+
+FmtTime(sec) {
+    sec := Integer(sec)
+    return Format("{}:{:02}", sec // 60, Mod(sec, 60))
+}
+
+FitText(text, px, maxW, style := 0, fam := "Segoe UI") {
+    w := TextW(text, px, style, fam)
+    if (w <= maxW)
+        return text
+    text := SubStr(text, 1, Max(1, Floor(StrLen(text) * maxW / w)))
+    while (StrLen(text) > 1 && TextW(text "…", px, style, fam) > maxW)
+        text := SubStr(text, 1, StrLen(text) - 1)
+    return RTrim(text) "…"
 }
 
 HasVolume() {
@@ -910,12 +1027,12 @@ GFont(name, px, style) {
     return font
 }
 
-GFmt(align, valign) {
-    key := align "|" valign
+GFmt(align, valign, flags := 0) {
+    key := align "|" valign "|" flags
     if FmtCache.Has(key)
         return FmtCache[key]
     fmt := 0
-    DllCall("gdiplus\GdipCreateStringFormat", "Int", 0, "Int", 0, "Ptr*", &fmt)
+    DllCall("gdiplus\GdipCreateStringFormat", "Int", flags, "Int", 0, "Ptr*", &fmt)
     DllCall("gdiplus\GdipSetStringFormatAlign", "Ptr", fmt, "Int", align)
     DllCall("gdiplus\GdipSetStringFormatLineAlign", "Ptr", fmt, "Int", valign)
     DllCall("gdiplus\GdipSetStringFormatTrimming", "Ptr", fmt, "Int", 3)
@@ -980,7 +1097,9 @@ HudRender() {
     M := 16 * s
     compact := (Theme = "compact")
     W := (compact ? 380 : 460) * s
-    H := (compact ? 56 : 196) * s
+    np := !compact && NowPlaying()
+    ext := np ? 50 * s : 0               ; extra row for title + progress
+    H := (compact ? 56 : 196) * s + ext
     HudEnsureSurface(Ceil(W + 2 * M), Ceil(H + 2 * M))
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", HudG, "UInt", HudBackdrop)
 
@@ -1129,6 +1248,28 @@ HudRender() {
     GText("‹ " LabelFor("L"), M + 282 * s, rowY, 80 * s, 16 * s, 11 * s, Col(0xFF, Lerp(muted, accent, fl)), 0, 2, 1)
     GText(LabelFor("R") " ›", M + 376 * s, rowY, 80 * s, 16 * s, 11 * s, Col(0xFF, Lerp(muted, accent, fr)), 0, 0, 1)
 
+    ; now playing: title, artist and a progress bar (Media profile, only while something is loaded)
+    if np {
+        ty := M + 164 * s
+        room := W - 44 * s
+        tt := FitText(Media["title"], 13 * s, room, 1)
+        GText(tt, M + 22 * s, ty, room, 18 * s, 13 * s, Col(0xFF, ink), 1, 0, 1)
+        tw := TextW(tt, 13 * s, 1)
+        art := Media.Has("artist") ? Media["artist"] : ""
+        if (art != "" && room - tw > 70 * s)
+            GText(FitText(art, 12 * s, room - tw - 10 * s), M + 22 * s + tw + 10 * s, ty, room - tw - 10 * s, 18 * s, 12 * s, Col(0xFF, muted), 0, 0, 1)
+        dur := Media.Has("dur") ? Number(Media["dur"]) : 0
+        if (dur > 0) {
+            pos := MediaPos()
+            by := ty + 25 * s
+            bx := M + 22 * s
+            FillRound(Col(0x26, white), bx, by, room, 5 * s, 2.5 * s)
+            FillRound(Col(Media["state"] = "Playing" ? 0xFF : 0x90, accent), bx, by, Max(5 * s, room * pos / dur), 5 * s, 2.5 * s)
+            GText(FmtTime(pos), bx, by + 8 * s, 70 * s, 14 * s, 10 * s, Col(0xD0, muted), 0, 0, 1)
+            GText(FmtTime(dur), bx + room - 70 * s, by + 8 * s, 70 * s, 14 * s, 10 * s, Col(0xD0, muted), 0, 2, 1)
+        }
+    }
+
     ; profile dots, the active one stretches into a pill
     n := ProfileOrder.Length
     dd := 7 * s
@@ -1136,7 +1277,7 @@ HudRender() {
     aw := 24 * s
     total := (n - 1) * dd + aw + (n - 1) * gp
     px := M + W / 2 - total / 2
-    py := M + 172 * s
+    py := M + 172 * s + ext
     for i, nm in ProfileOrder {
         ac := AccentOf(nm)
         if (nm = Profile) {
@@ -1333,6 +1474,12 @@ HudPoll() {
         now .= "|" CurrentVol() "|" CurrentMute()
     if InStr(used, "mic")
         now .= "|" MicMuted()
+    if HasVolume() {
+        MediaEnsure()
+        MediaRead()
+        if NowPlaying()
+            now .= "|" Media["title"] "|" Media["state"] "|" Integer(MediaPos())
+    }
     if (now != HudLastVol) {
         HudLastVol := now
         HudRender()
@@ -2373,6 +2520,7 @@ for physKey, btn in PhysKeys {
 }
 Hotkey("^!p", (*) => NextProfile())
 
+OnExit(MediaKill)
 BuildTray()
 UpdateTray()
 HudInit()

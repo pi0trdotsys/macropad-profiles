@@ -88,6 +88,8 @@ powershell -File .\scripts\doctor.ps1
 | Profile | Keys 1 / 2 / 3 | Knob ↺ / ↻ | Knob press |
 |---|---|---|---|
 | `Media` | prev · play/pause · next | volume − / + | mute |
+
+In the `Media` profile the HUD also shows the track that is playing (title, artist, progress bar) when Windows has a media session; it is read by `scripts/media-helper.ps1`, started on demand and stopped after two idle minutes.
 | `Edytor` | copy · paste · undo | by mode: zoom · brush size · timeline | next mode |
 | `Montaż` | `J` · `K` · `L` | by mode: frame ◂ ▸ · edit point ▴ ▾ | next mode |
 | `OBS` | scene 1 · 2 · 3 | previous / next scene | mute mic |
