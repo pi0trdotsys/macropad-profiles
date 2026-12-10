@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Compiles macropad.ahk to dist\macropad.exe with Ahk2Exe and copies the files
   that must sit next to it. Used locally and by CI.
@@ -50,6 +50,18 @@ $p = Start-Process $a2e -ArgumentList @('/in', "`"$(Join-Path $root 'macropad.ah
     -Wait -PassThru -WindowStyle Hidden
 if (-not (Test-Path $out)) { throw "Ahk2Exe failed (exit $($p.ExitCode)); no exe produced." }
 
+# --- Installer (carries macropad.exe and profiles.ini inside) ----
+$ver = [regex]::Match((Get-Content (Join-Path $root 'macropad.ahk') -Raw), '(?m)^Version\s*:=\s*"([^"]+)"').Groups[1].Value
+$setupSrc = Join-Path $root 'scripts\setup.build.ahk'
+(Get-Content (Join-Path $root 'scripts\setup.ahk') -Raw) -replace 'Ver := "dev"   ;@VERSION', "Ver := `"$ver`"" |
+    Set-Content $setupSrc -Encoding UTF8
+$setupOut = Join-Path $OutDir 'macropad-setup.exe'
+if (Test-Path $setupOut) { Remove-Item $setupOut -Force }
+Write-Host 'Compiling the installer...'
+[void](Start-Process $a2e -ArgumentList @('/in', "`"$setupSrc`"", '/out', "`"$setupOut`"", '/base', "`"$base`"", '/silent', 'verbose') -Wait -PassThru -WindowStyle Hidden)
+Remove-Item $setupSrc -Force -ErrorAction SilentlyContinue
+if (-not (Test-Path $setupOut)) { throw 'Ahk2Exe failed for the installer.' }
+
 Copy-Item (Join-Path $root 'profiles.ini') $OutDir -Force
 Copy-Item (Join-Path $root 'ch57x-config.yaml') $OutDir -Force
-Write-Host "Built $out ($([math]::Round((Get-Item $out).Length / 1KB)) KB)"
+Write-Host "Built $out ($([math]::Round((Get-Item $out).Length / 1KB)) KB) and $setupOut ($([math]::Round((Get-Item $setupOut).Length / 1KB)) KB)"

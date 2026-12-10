@@ -3,3 +3,4 @@ dist/
 .cache/
 
 welcome.done
+scripts/setup.build.ahk

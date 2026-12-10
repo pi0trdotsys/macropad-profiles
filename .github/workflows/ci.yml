@@ -42,7 +42,7 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_CERT_BASE64))
           $st = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
-          & $st sign /f $pfx /p $env:SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist/macropad.exe
+          & $st sign /f $pfx /p $env:SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist/macropad.exe dist/macropad-setup.exe
           if ($LASTEXITCODE -ne 0) { throw 'signing failed' }
           Remove-Item $pfx
 
@@ -55,11 +55,25 @@ jobs:
           Get-Content $o, $e -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "selftest failed (exit $($p.ExitCode))" }
 
+      - name: Installer smoke test (silent install, update keeps profiles, uninstall)
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'mp-install'
+          $run = { param($a) $p = Start-Process ./dist/macropad-setup.exe -ArgumentList $a -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "setup $a failed ($($p.ExitCode))" } }
+          & $run @('/S', "/dir=$d", '/nostartup', '/nomenu', '/norun')
+          if (-not (Test-Path "$d/macropad.exe") -or -not (Test-Path "$d/profiles.ini")) { throw 'files missing after install' }
+          Add-Content "$d/profiles.ini" '; user edit'
+          & $run @('/S', "/dir=$d", '/nostartup', '/nomenu', '/norun')
+          if (-not ((Get-Content "$d/profiles.ini" -Raw) -match 'user edit')) { throw 'update overwrote profiles.ini' }
+          & $run @('/uninstall', '/S')
+          Start-Sleep 5
+          if (Test-Path "$d/macropad.exe") { throw 'macropad.exe still there after uninstall' }
+
       - name: Check the action mappings
         shell: pwsh
         run: |
           $o = "$env:RUNNER_TEMP/test-out.txt"; $e = "$env:RUNNER_TEMP/test-err.txt"
-          $p = Start-Process ./dist/macropad.exe -ArgumentList '--test','tests/resolve.txt' -Wait -PassThru `
+          $p = Start-Process ./dist/macropad.exe -ArgumentList '--test',"$PWD/tests/resolve.txt" -Wait -PassThru `
             -RedirectStandardOutput $o -RedirectStandardError $e
           Get-Content $o, $e -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "mapping tests failed (exit $($p.ExitCode))" }
@@ -75,13 +89,16 @@ jobs:
             if ($p.ExitCode -ne 0) { throw "$($f.Name) is not a valid profile" }
           }
 
-      - name: Check the HUD renders against tests/golden
-        # Non-blocking until baselines made on this runner are committed (fonts/DPI differ from a dev machine).
-        # Download the "renders" artifact, copy the PNGs into tests/golden and commit them to make this strict.
-        continue-on-error: true
+      - name: Render smoke test (every HUD variant must render)
         shell: pwsh
-        run: ./scripts/render-check.ps1 -Exe "$PWD/dist/macropad.exe" -OutDir "$PWD/renders"
+        run: ./scripts/render-check.ps1 -Exe "$PWD/dist/macropad.exe" -OutDir "$PWD/renders" -Golden "$env:RUNNER_TEMP/smoke"
 
+      - name: Compare the HUD renders with the baselines made on this runner
+        # Baselines live in tests/golden-ci. Create them with the "goldens" workflow (Actions tab, Run workflow);
+        # fonts and DPI of the runner differ from a dev machine, so tests/golden (local) is not used here.
+        if: hashFiles('tests/golden-ci/*.png') != ''
+        shell: pwsh
+        run: ./scripts/render-check.ps1 -Exe "$PWD/dist/macropad.exe" -OutDir "$PWD/renders" -Golden "$PWD/tests/golden-ci"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -127,5 +144,5 @@ jobs:
           ./scripts/winget-manifest.ps1 -Version $tag -Exe dist/macropad.exe -OutDir winget
           Compress-Archive winget/* winget-manifests.zip -Force
           gh release upload $tag `
-            dist/macropad.exe macropad.ahk profiles.ini ch57x-config.yaml `
+            dist/macropad.exe dist/macropad-setup.exe macropad.ahk profiles.ini ch57x-config.yaml `
             scripts/install.ps1 scripts/doctor.ps1 winget-manifests.zip --clobber

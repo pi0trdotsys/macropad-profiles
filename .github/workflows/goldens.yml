@@ -1,0 +1,35 @@
+name: goldens
+
+# Makes the render baselines on a GitHub runner (same fonts and DPI as CI) and pushes them to a branch.
+# Run it from the Actions tab, review the images, then merge the branch.
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macropad.exe
+        shell: pwsh
+        run: ./scripts/build.ps1
+      - name: Render the baselines
+        shell: pwsh
+        run: ./scripts/render-check.ps1 -Exe "$PWD/dist/macropad.exe" -OutDir "$PWD/renders" -Golden "$PWD/tests/golden-ci" -Update
+      - uses: actions/upload-artifact@v4
+        with:
+          name: golden-ci
+          path: tests/golden-ci/
+      - name: Push to a branch
+        shell: pwsh
+        run: |
+          $branch = "goldens-${{ github.run_id }}"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -b $branch
+          git add tests/golden-ci
+          git commit -m 'Render baselines made on the CI runner'
+          git push origin $branch
+          Write-Host "Pushed $branch: open a pull request from it."

@@ -1404,6 +1404,10 @@ HudRender() {
         StrokeRound(Col(0x30, Lerp(white, accent, f)), 1.1 * s, kxs, kys, kw, kh, 12 * s)
         HLine(Col(light ? 0x00 : 0x30, 0xFFFFFF), 1 * s, kxs + 12 * s, kxs + kw - 12 * s, kys + 1.2 * s)   ; light catching the top edge
         GText(A_Index, kx + 9 * s, yb + 5 * s, 16 * s, 14 * s, 10.5 * s, Col(0xB0, Lerp(muted, white, f)), 0, 0, 1)
+        if (!Shifted && A_Index <= 3 && DoubleOf(btn) != "") {      ; this key also has a double-tap action
+            FillRound(Col(0x2A, accent), kx + 51 * s, yb + 6 * s, 22 * s, 13 * s, 6.5 * s)
+            GText("×2", kx + 51 * s, yb + 6 * s, 22 * s, 13 * s, 10.5 * s, Col(0xE0, Lerp(accent, white, 0.35)), 1, 1, 1)
+        }
         keyInk := Col(0xFF, Lerp(ink, 0x0B0F14, f * 0.85))
         if (ic != "") {
             DrawIconAnim(btn, ic, kx + 39 * s, yb + 28 * s, 26 * s, (ov >= 0 && f < 0.3) ? Col(0xFF, ov) : keyInk)
@@ -1579,9 +1583,15 @@ HudRender() {
         phits := []
         cy := M + H / 2
         recent := (A_TickCount - LastTick < 1300 && LastLabel != "")
-        FillCircle(Col(0x22, accent), M + 24 * s, cy, 9 * s)
-        FillCircle(Col(0xFF, accent), M + 24 * s, cy, 5 * s)
-        GText(Profile, M + 40 * s, M + 7 * s, 140 * s, 22 * s, 14.5 * s * pz, Col(0xFF, ink), 0, 0, 1, UIFont(true))
+        tx0 := M + 40 * s                   ; text column: a little further right when the cover is shown
+        if (ArtBmp && npl && AlbumArt) {
+            DrawArt(M + 11 * s, cy - 14 * s, 28 * s, 7 * s)
+            tx0 := M + 48 * s
+        } else {
+            FillCircle(Col(0x22, accent), M + 24 * s, cy, 9 * s)
+            FillCircle(Col(0xFF, accent), M + 24 * s, cy, 5 * s)
+        }
+        GText(Profile, tx0, M + 7 * s, 140 * s, 22 * s, 14.5 * s * pz, Col(0xFF, ink), 0, 0, 1, UIFont(true))
         sub := ""
         subCol := muted
         if Shifted {
@@ -1596,7 +1606,7 @@ HudRender() {
             sub := StrUpper(mode)
         }
         if (sub != "")
-            GText(FitText(sub, 10.5 * s, 134 * s), M + 40 * s, M + 29 * s, 140 * s, 16 * s, 10.5 * s, Col(0xFF, subCol), 0, 0, 1)
+            GText(FitText(sub, 10.5 * s, 134 * s - (tx0 - M - 40 * s)), tx0, M + 29 * s, 140 * s, 16 * s, 10.5 * s, Col(0xFF, subCol), 0, 0, 1)
         ; three keys
         Loop 3 {
             btn := "K" A_Index
@@ -3128,12 +3138,48 @@ CheckUpdate(*) {
 }
 
 ; ---------------- ONE DAEMON AT A TIME ----------------
+; One daemon per script path. A named mutex makes two copies that start at the same moment (autostart plus a manual
+; start) settle on exactly one: the newcomer asks the others to quit, waits for the mutex, and gives up if it cannot get it.
+EnsureSingleInstance() {
+    global SingleMutex
+    name := "MacroPad_" StrReplace(StrReplace(A_ScriptFullPath, "\", "_"), ":", "")
+    SingleMutex := DllCall("CreateMutex", "Ptr", 0, "Int", 1, "Str", name, "Ptr")
+    if (A_LastError != 183) {                ; nobody else: still clean up copies that predate the mutex
+        ReplaceOtherInstances()
+        return
+    }
+    DllCall("CloseHandle", "Ptr", SingleMutex)
+    ReplaceOtherInstances()
+    Loop 40 {
+        Sleep(100)
+        h := DllCall("CreateMutex", "Ptr", 0, "Int", 1, "Str", name, "Ptr")
+        if (A_LastError != 183) {
+            SingleMutex := h
+            return
+        }
+        DllCall("CloseHandle", "Ptr", h)
+    }
+    ExitApp()                                ; the other copy would not leave: do not run twice
+}
+
+ProcStart(pid) {
+    h := DllCall("OpenProcess", "UInt", 0x1000, "Int", 0, "UInt", pid, "Ptr")
+    if !h
+        return 0
+    t := Buffer(32, 0)
+    DllCall("GetProcessTimes", "Ptr", h, "Ptr", t, "Ptr", t.Ptr + 8, "Ptr", t.Ptr + 16, "Ptr", t.Ptr + 24)
+    DllCall("CloseHandle", "Ptr", h)
+    return NumGet(t, 0, "Int64")
+}
+
 ReplaceOtherInstances() {
     DetectHiddenWindows True
     SetTitleMatchMode 2
     me := ProcessExist()
     for hwnd in WinGetList(A_ScriptFullPath " ahk_class AutoHotkey") {
         if (WinGetPID(hwnd) = me)
+            continue
+        if (ProcStart(WinGetPID(hwnd)) > ProcStart(me))      ; only copies that started before this one
             continue
         try PostMessage(0x111, 65405, 0, , "ahk_id " hwnd)   ; ID_FILE_EXIT
     }
@@ -3280,8 +3326,7 @@ if (A_Args.Length >= 4 && A_Args[1] = "--render") {
     ExitApp(HudSavePng(A_Args[4]))
 }
 
-ReplaceOtherInstances()
-
+EnsureSingleInstance()
 LongPressMs   := Integer(Setting("LongPressMs", "600"))
 AutoSwitch    := SettingBool("AutoSwitch", false)
 HudMode       := StrLower(Setting("Hud", SettingBool("Overlay", true) ? "auto" : "off"))

@@ -298,3 +298,6 @@ MIT
   `SIGN_CERT_PASSWORD` exist; without them the exe is unsigned and SmartScreen may warn.
 - **Render tests:** `scripts\render-check.ps1 -Exe dist\macropad.exe` renders seven HUD variants and compares them with\r\n  `tests/golden` (`-Update` after an intended visual change). CI runs it non-blocking and uploads the renders;\r\n  commit the runner's images as golden to make it strict.
 - **Start with Windows:** tray → *Start with Windows* (or Settings → Advanced) adds or removes a shortcut in your Startup folder.
+- **Installer:** `macropad-setup.exe` (release asset, built by `scripts\build.ps1`) installs for the current user without admin rights: folder choice, optional Start menu and Startup shortcuts, an *Apps & features* entry, update keeps your `profiles.ini`. Silent: `/S /dir=PATH /nostartup /nomenu /norun`; remove with `/uninstall` (`/purge` also deletes profiles).
+- **One copy only:** a named mutex makes autostart plus a manual start settle on a single daemon (the newer one wins).
+- **CI baselines:** run the *goldens* workflow once (Actions tab); merge the branch it pushes and the render check becomes strict on the runner.
