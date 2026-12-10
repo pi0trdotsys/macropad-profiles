@@ -38,6 +38,11 @@ This repo flashes a neutral map once and moves all the logic to the host:
 - **Per-app overrides** inside a profile (Teams, Zoom and Meet get their own keys)
 - **HUD** in the corner: pad layout with live key labels, per-profile accent colour, mode ring on the knob,
   press highlight, long-press progress ring, volume bar, profile dots; fades out by itself
+- **Layers:** hold the knob and the keys change (`K1.Shift`); release without pressing anything = next profile
+- **Double-tap** (`K2.Double`) and **macros** (`seq:{Esc};;wait:120;;{Esc}`)
+- **Auto-switch with memory:** leave the app and the previous profile comes back
+- **Themes** (dark, light, glass, compact), optional beep, HUD follows the active monitor and stays out of full-screen apps
+- **Settings window** and **export / import of a single profile** from the tray, update check on demand
 - **One text config**, `profiles.ini`: save it and it reloads, nothing to re-flash
 - **One-command install**, health-check script, optional compiled `macropad.exe`
 
@@ -123,6 +128,10 @@ AutoSwitch=0                            ; follow the foreground app
 Hud=auto                                ; auto (fades out) | pinned (stays dimmed) | off
 HudAutoHideMs=2500
 HudIdleOpacity=55                       ; percent, used by "pinned"
+Theme=dark                              ; dark | light | glass | compact
+Sound=0                                 ; quiet beep on profile / mode change
+HudInFullscreen=0                       ; 1 = show the HUD over full-screen windows
+DoubleTapMs=300
 OverlayPos=bottom-right                 ; top-left | top-right | bottom-left | bottom-right
 
 [apps]                                  ; used when auto-switch is on
@@ -153,6 +162,18 @@ K2@Photoshop.exe=^+n                    ; only in Photoshop
 | `@cmd-prev` `@cmd-next` `@cmd-send` | pick / type a command from `Commands` (with `CommandMode`) |
 | `-` | do nothing |
 
+**Layers, double-tap, macros**
+
+```ini
+K1.Shift=^x | Cut                       ; while the knob is held
+K2.Double=seq:{Esc};;wait:120;;{Esc}    ; quick double press of K1-K3 (a key with a .Double waits DoubleTapMs first)
+```
+
+`seq:` runs steps separated by `;;`; a step is any action above or `wait:MS`.
+
+**Tests:** `tests\resolve.txt` lists the action every button must resolve to; `macropad.exe --test tests\resolve.txt`
+checks them (CI runs it).
+
 **Specificity:** `K1.Mode@app.exe` › `K1@app.exe` › `K1.Mode` › `K1`. The most specific match wins.
 
 **Check a file or a single button** (also what CI runs):
@@ -161,6 +182,9 @@ K2@Photoshop.exe=^+n                    ; only in Photoshop
 .\macropad.exe --selftest                       # validate profiles.ini, exit 0 / 1
 .\macropad.exe --resolve "Claude Code" K1 Komendy   # prints: @cmd-send
 ```
+
+The tray menu also has: Settings… · Theme · Export / Import profile… · Check for updates. The update check is the only
+network call and happens only when you click it.
 
 The tray menu has: profile list · auto-switch · HUD (auto-hide / always visible / off) · button preview (shows every press) · edit · reload.
 

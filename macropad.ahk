@@ -37,6 +37,23 @@ LastExe      := ""
 ToastGui     := ""
 ConfigStamp  := ""
 
+Version       := "1.2.0"
+Theme         := "dark"        ; dark | light | glass | compact
+SoundOn       := false
+HudFullscreen := false         ; show the HUD over full-screen windows too
+Shifted       := false         ; knob held: the "Shift" layer is active
+ShiftUsed     := false
+AutoReturn    := ""            ; profile to go back to when an auto-switched app loses focus
+PendingTap    := Map()
+DoubleMs      := 300
+LastLabel     := ""
+LastTick      := 0
+ReservedModes := ["Shift", "Double"]
+IgnoreExes    := ["explorer.exe", "ShellExperienceHost.exe", "SearchHost.exe", "StartMenuExperienceHost.exe",
+                  "LockApp.exe", "AutoHotkey64.exe", "AutoHotkey32.exe", "macropad.exe"]
+ThemeMenu     := ""
+SG := "", SGp := "", SGl := "", SGacc := "", SGlv := "", SGact := "", SGlbl := ""
+
 ; HUD state
 HudMode       := "auto"       ; auto | pinned | off
 HudAutoHideMs := 2500
@@ -146,6 +163,9 @@ Validate(c) {
     if (c.Has("settings") && c["settings"].Has("Hud")
         && !HasValue(["auto", "pinned", "off"], c["settings"]["Hud"]))
         errs.Push("[settings] Hud must be auto, pinned or off")
+    if (c.Has("settings") && c["settings"].Has("Theme")
+        && !HasValue(["dark", "light", "glass", "compact"], c["settings"]["Theme"]))
+        errs.Push("[settings] Theme must be dark, light, glass or compact")
 
     for name in order {
         if !c.Has(name) {
@@ -168,9 +188,13 @@ Validate(c) {
                 errs.Push("[" name "] unknown button in '" key "' (use K1 K2 K3 L R C)")
                 continue
             }
-            if (parts[2] != "" && !HasValue(modes, parts[2]))
+            if (parts[2] != "" && !HasValue(modes, parts[2]) && !HasValue(ReservedModes, parts[2]))
                 errs.Push("[" name "] '" key "' uses mode '" parts[2] "' that is not listed in Modes")
+            if (parts[2] = "Double" && !HasValue(["K1", "K2", "K3"], parts[1]))
+                errs.Push("[" name "] '" key "': only keys K1-K3 can have a Double action")
             act := SplitLabel(val)[1]
+            if (SubStr(act, 1, 4) = "seq:" && Trim(SubStr(act, 5)) = "")
+                errs.Push("[" name "] '" key "' has an empty seq:")
             if (SubStr(act, 1, 1) = "@" && !HasValue(Builtins, SubStr(act, 2)))
                 errs.Push("[" name "] '" key "' uses unknown built-in '" act "'")
             actions += 1
@@ -235,6 +259,7 @@ CycleMode() {
         return
     cur := ModeIdx.Has(Profile) ? ModeIdx[Profile] : 1
     ModeIdx[Profile] := Mod(cur, m.Length) + 1
+    Beep(660)
     HudShow()
 }
 
@@ -282,6 +307,11 @@ ActiveExe() {
 Lookup(profile, btn, mode, exe) {
     sec := Cfg[profile]
     cands := []
+    if Shifted {
+        if (exe != "")
+            cands.Push(btn ".Shift@" exe)
+        cands.Push(btn ".Shift")
+    }
     if (mode != "" && exe != "")
         cands.Push(btn "." mode "@" exe)
     if (exe != "")
@@ -332,6 +362,8 @@ AutoLabel(action) {
         return "Send cmd"
     if (action = "@cmd-next" || action = "@cmd-prev")
         return "Cmd"
+    if (SubStr(action, 1, 4) = "seq:")
+        return "Sequence"
     if (SubStr(action, 1, 5) = "text:")
         return SubStr(action, 6)
     if (SubStr(action, 1, 4) = "run:") {
@@ -371,6 +403,12 @@ Execute(raw) {
         return
     if (SubStr(action, 1, 1) = "@") {
         Builtin(SubStr(action, 2))
+    } else if (SubStr(action, 1, 4) = "seq:") {
+        for step in StrSplit(SubStr(action, 5), ";;")
+            if (Trim(step) != "")
+                Execute(Trim(step))
+    } else if (SubStr(action, 1, 5) = "wait:") {
+        Sleep(Integer(SubStr(action, 6)))
     } else if (SubStr(action, 1, 5) = "text:") {
         SendText(SubStr(action, 6))
     } else if (SubStr(action, 1, 4) = "run:") {
@@ -382,12 +420,46 @@ Execute(raw) {
     }
 }
 
-Press(btn) {
-    action := Lookup(Profile, btn, CurrentMode(Profile), ActiveExe())
+FireAction(btn, action) {
     if Debug
         Toast(btn " → " SplitLabel(action)[1])
     HudFlash(btn)
     Execute(action)
+}
+
+FireSingle(btn) {
+    PendingTap.Delete(btn)
+    FireAction(btn, Lookup(Profile, btn, CurrentMode(Profile), ActiveExe()))
+}
+
+; A "Double" action for a key, if the profile defines one (keys K1-K3 only).
+DoubleOf(btn) {
+    sec := Cfg[Profile]
+    for k in [btn ".Double@" ActiveExe(), btn ".Double"]
+        if sec.Has(k)
+            return sec[k]
+    return ""
+}
+
+Press(btn) {
+    global ShiftUsed
+    if Shifted
+        ShiftUsed := true
+    dbl := (Shifted || !HasValue(["K1", "K2", "K3"], btn)) ? "" : DoubleOf(btn)
+    if (dbl = "") {
+        FireAction(btn, Lookup(Profile, btn, CurrentMode(Profile), ActiveExe()))
+        return
+    }
+    ; this key has a double-tap action: wait briefly for a second press
+    if PendingTap.Has(btn) {
+        SetTimer(PendingTap[btn], 0)
+        PendingTap.Delete(btn)
+        FireAction(btn, dbl)
+        return
+    }
+    fn := FireSingle.Bind(btn)
+    PendingTap[btn] := fn
+    SetTimer(fn, -DoubleMs)
 }
 
 ; A hotkey key is blocked from the system, so GetKeyState / KeyWait report it as
@@ -397,6 +469,7 @@ OnRelease(physKey, *) {
 }
 
 OnPress(physKey, btn, *) {
+    global Shifted, ShiftUsed
     if (btn = "C") {
         ; Critical: an instant press+release must not slip past the snapshot below.
         Critical
@@ -408,10 +481,20 @@ OnPress(physKey, btn, *) {
         while (KeyUpCount[physKey] = upAtStart) {
             t := A_TickCount - start
             if (t >= LongPressMs) {
+                ; Held long enough: the Shift layer is active until release.
+                ; Released without pressing anything -> next profile.
                 HudProgress(0)
-                NextProfile()
-                while (KeyUpCount[physKey] = upAtStart && A_TickCount - start < 5000)
+                Shifted := true
+                ShiftUsed := false
+                Beep(1100)
+                HudShow()
+                while (KeyUpCount[physKey] = upAtStart && A_TickCount - start < 15000)
                     Sleep(25)
+                Shifted := false
+                if !ShiftUsed
+                    NextProfile()
+                else
+                    HudShow()
                 return
             }
             HudProgress(t / LongPressMs)
@@ -423,9 +506,17 @@ OnPress(physKey, btn, *) {
 }
 
 ; ---------------- PROFILES ----------------
-SetProfile(name) {
-    global Profile
+Beep(freq) {
+    if SoundOn
+        try SoundBeep(freq, 30)
+}
+
+SetProfile(name, auto := false) {
+    global Profile, AutoReturn
+    if !auto
+        AutoReturn := ""
     Profile := name
+    Beep(880)
     SaveState()
     HudShow()
     UpdateTray()
@@ -440,25 +531,34 @@ NextProfile() {
 }
 
 AutoCheck() {
-    global LastExe
+    global LastExe, AutoReturn
     if (!AutoSwitch || !Cfg.Has("apps"))
         return
     exe := ActiveExe()
-    if (exe = "" || exe = LastExe)
+    if (exe = "" || exe = LastExe || HasValue(IgnoreExes, exe))
         return
     LastExe := exe
-    if (Cfg["apps"].Has(exe) && Profile != Cfg["apps"][exe])
-        SetProfile(Cfg["apps"][exe])
+    if Cfg["apps"].Has(exe) {
+        if (Profile != Cfg["apps"][exe]) {
+            if (AutoReturn = "")
+                AutoReturn := Profile       ; remember where we came from
+            SetProfile(Cfg["apps"][exe], true)
+        }
+    } else if (AutoReturn != "") {
+        back := AutoReturn                  ; left the app: go back
+        AutoReturn := ""
+        SetProfile(back, true)
+    }
 }
 
 ; ---------------- STATE ----------------
 SaveState() {
     try FileDelete(StatePath)
-    try FileAppend(Profile "`n" (AutoSwitch ? "1" : "0") "`n" HudMode "`n", StatePath, "UTF-8-RAW")
+    try FileAppend(Profile "`n" (AutoSwitch ? "1" : "0") "`n" HudMode "`n" Theme "`n", StatePath, "UTF-8-RAW")
 }
 
 LoadState() {
-    global Profile, AutoSwitch, HudMode
+    global Profile, AutoSwitch, HudMode, Theme
     if !FileExist(StatePath)
         return
     lines := StrSplit(FileRead(StatePath, "UTF-8"), "`n", "`r")
@@ -468,6 +568,8 @@ LoadState() {
         AutoSwitch := (lines[2] = "1")
     if (lines.Length >= 3 && HasValue(["auto", "pinned", "off"], lines[3]))
         HudMode := lines[3]
+    if (lines.Length >= 4 && HasValue(["dark", "light", "glass", "compact"], lines[4]))
+        Theme := lines[4]
 }
 
 ; ---------------- TOAST (errors and debug only) ----------------
@@ -705,25 +807,51 @@ CurrentMute() {
 HudRender() {
     s := HudScale
     M := 16 * s
-    W := 460 * s
-    H := 196 * s
+    compact := (Theme = "compact")
+    W := (compact ? 380 : 460) * s
+    H := (compact ? 56 : 196) * s
     HudEnsureSurface(Ceil(W + 2 * M), Ceil(H + 2 * M))
     DllCall("gdiplus\GdipGraphicsClear", "Ptr", HudG, "UInt", HudBackdrop)
 
     accent := AccentOf(Profile)
     mode := CurrentMode(Profile)
-    white := 0xFFFFFF
-    ink := 0xE6EDF3
-    muted := 0x8B949E
+    ; theme: "white" is the contrast colour (black on the light theme)
+    light := (Theme = "light")
+    white := light ? 0x000000 : 0xFFFFFF
+    ink := light ? 0x1F2328 : 0xE6EDF3
+    muted := light ? 0x57606A : 0x8B949E
+    keyBg := light ? 0xFFFFFF : 0x1B2028
+    panelC := light ? 0xF3F5F8 : (Theme = "glass" ? 0x0B0E13 : 0x11151B)
+    panelA := (Theme = "glass") ? 0xB0 : 0xF2
+    r0 := compact ? H / 2 : 18 * s
 
     ; shadow
     Loop 8 {
         grow := (9 - A_Index) * 1.6 * s
-        FillRound(Col(9, 0), M - grow, M - grow + 5 * s, W + 2 * grow, H + 2 * grow, 18 * s + grow)
+        FillRound(Col(light ? 7 : 9, 0), M - grow, M - grow + 5 * s, W + 2 * grow, H + 2 * grow, r0 + grow)
     }
     ; panel
-    FillRound(Col(0xF2, 0x11151B), M, M, W, H, 18 * s)
-    StrokeRound(Col(0x2A, white), 1.2 * s, M + 0.6 * s, M + 0.6 * s, W - 1.2 * s, H - 1.2 * s, 18 * s)
+    FillRound(Col(panelA, panelC), M, M, W, H, r0)
+    StrokeRound(Col(Theme = "glass" ? 0x55 : 0x2A, white), 1.2 * s, M + 0.6 * s, M + 0.6 * s, W - 1.2 * s, H - 1.2 * s, r0)
+
+    if compact {
+        ; one line: dot, profile, and a chip with the last action (or the mode)
+        cy := M + H / 2
+        FillCircle(Col(0x22, accent), M + 28 * s, cy, 10 * s)
+        FillCircle(Col(0x44, accent), M + 28 * s, cy, 8 * s)
+        FillCircle(Col(0xFF, accent), M + 28 * s, cy, 5 * s)
+        GText(Profile, M + 46 * s, M, 160 * s, H, 16 * s, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
+        recent := (A_TickCount - LastTick < 1300 && LastLabel != "")
+        txt := Shifted ? "SHIFT" : (recent ? LastLabel : StrUpper(mode))
+        if (txt != "") {
+            cw := TextW(txt, 11 * s, recent ? 0 : 1) + 24 * s
+            cx := M + W - 20 * s - cw
+            FillRound(Col(0x30, accent), cx, cy - 12 * s, cw, 24 * s, 12 * s)
+            StrokeRound(Col(0x90, accent), 1 * s, cx, cy - 12 * s, cw, 24 * s, 12 * s)
+            GText(txt, cx, cy - 12 * s, cw, 24 * s, 11 * s, Col(0xFF, Lerp(accent, white, 0.4)), recent ? 0 : 1, 1, 1)
+        }
+        return
+    }
 
     ; header: accent dot with glow, profile name, mode chip, command chip
     dx := M + 28 * s
@@ -734,8 +862,8 @@ HudRender() {
     GText(Profile, M + 46 * s, M + 22 * s, 230 * s, 28 * s, 18 * s, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
 
     chipRight := M + W - 22 * s
-    if (mode != "") {
-        txt := StrUpper(mode)
+    if (mode != "" || Shifted) {
+        txt := Shifted ? "SHIFT" : StrUpper(mode)
         cw := TextW(txt, 10.5 * s, 1) + 24 * s
         cx := chipRight - cw
         FillRound(Col(0x30, accent), cx, M + 25 * s, cw, 22 * s, 11 * s)
@@ -761,7 +889,7 @@ HudRender() {
             Loop 3
                 FillRound(Col(Round(f * 22), accent), kx - A_Index * 2.5 * s, yb - A_Index * 2.5 * s, 78 * s + A_Index * 5 * s, 68 * s + A_Index * 5 * s, 12 * s + A_Index * 2.5 * s)
         }
-        FillRound(Col(0xFF, Lerp(0x1B2028, accent, f * 0.9)), kx, yb, 78 * s, 68 * s, 12 * s)
+        FillRound(Col(0xFF, Lerp(keyBg, accent, f * 0.9)), kx, yb, 78 * s, 68 * s, 12 * s)
         StrokeRound(Col(0x30, Lerp(white, accent, f)), 1.1 * s, kx, yb, 78 * s, 68 * s, 12 * s)
         GText(A_Index, kx + 9 * s, yb + 5 * s, 16 * s, 14 * s, 10 * s, Col(0xB0, Lerp(muted, white, f)), 0, 0, 1)
         GText(LabelFor(btn), kx + 4 * s, yb + 17 * s, 70 * s, 46 * s, 12.5 * s, Col(0xFF, Lerp(ink, 0x0B0F14, f * 0.85)), 0, 1, 1)
@@ -787,7 +915,7 @@ HudRender() {
     fc := FlashAmt("C")
     if (fc > 0)
         FillCircle(Col(Round(fc * 40), accent), kcx, kcy, 33 * s)
-    FillCircle(Col(0xFF, Lerp(0x1B2028, accent, fc * 0.9)), kcx, kcy, 27 * s)
+    FillCircle(Col(0xFF, Lerp(keyBg, accent, fc * 0.9)), kcx, kcy, 27 * s)
     StrokeCircle(Col(0x34, Lerp(white, accent, fc)), 1.2 * s, kcx, kcy, 27 * s)
     rad := (-90 + KnobAng) * 0.0174533
     FillCircle(Col(0xFF, Lerp(accent, white, 0.25)), kcx + 20 * s * Cos(rad), kcy + 20 * s * Sin(rad), 3 * s)
@@ -807,7 +935,7 @@ HudRender() {
             FillRound(Col(0xFF, muted_ ? 0x57606A : accent), bx, rowY + 5 * s, Max(6 * s, bw * vol / 100), 6 * s, 3 * s)
         GText(muted_ ? "MUTED" : vol "%", bx + bw + 8 * s, rowY, 60 * s, 16 * s, 11 * s, Col(0xFF, muted_ ? muted : ink), 1, 0, 1)
     } else {
-        GText("hold the knob for the next profile", M + 22 * s, rowY, 240 * s, 16 * s, 10.5 * s, Col(0xB0, muted), 0, 0, 1)
+        GText(Shifted ? "release = next profile · or press a key" : "hold the knob: layer / next profile", M + 22 * s, rowY, 250 * s, 16 * s, 10.5 * s, Col(0xB0, muted), 0, 0, 1)
     }
     fl := FlashAmt("L")
     fr := FlashAmt("R")
@@ -838,7 +966,7 @@ HudPresent() {
     if !HudHwnd
         return
     s := HudScale
-    MonitorGetWorkArea(MonitorGetPrimary(), &l, &t, &r, &b)
+    ActiveMonitorArea(&l, &t, &r, &b)
     pos := StrLower(Setting("OverlayPos", "bottom-right"))
     x := InStr(pos, "left") ? l + Round(8 * s) : r - HudSW - Round(8 * s)
     y := InStr(pos, "top") ? t + Round(8 * s) : b - HudSH - Round(8 * s)
@@ -870,6 +998,8 @@ HudShow() {
     global HudTarget
     if (HudMode = "off")
         return
+    if (!HudFullscreen && IsFullscreen())
+        return
     HudTarget := 255
     SetTimer(HudIdleFn, -HudAutoHideMs)
     SetTimer(HudTick, 15)
@@ -878,6 +1008,10 @@ HudShow() {
 
 HudIdleFn() {
     global HudTarget
+    if Shifted {                       ; keep the layer visible while the knob is held
+        SetTimer(HudIdleFn, -HudAutoHideMs)
+        return
+    }
     HudTarget := (HudMode = "pinned") ? HudIdle : 0
     SetTimer(HudTick, 15)
 }
@@ -893,10 +1027,12 @@ HudApplyMode() {
 }
 
 HudFlash(btn) {
-    global KnobTarget
+    global KnobTarget, LastLabel, LastTick
     if (HudMode = "off")
         return
     FlashT[btn] := A_TickCount
+    LastLabel := (btn = "L" ? "‹ " : "") LabelFor(btn) (btn = "R" ? " ›" : "")
+    LastTick := A_TickCount
     if (btn = "L")
         KnobTarget -= 30
     else if (btn = "R")
@@ -931,7 +1067,7 @@ HudTick() {
     for k, t in FlashT
         if (A_TickCount - t < 270)
             busy := true
-    if (LongProg > 0)
+    if (LongProg > 0 || A_TickCount - LastTick < 1300)
         busy := true
     HudRender()
     HudPresent()
@@ -994,11 +1130,13 @@ UpdateTray() {
     SetCheck(HudMenu, "Auto-hide", HudMode = "auto")
     SetCheck(HudMenu, "Always visible", HudMode = "pinned")
     SetCheck(HudMenu, "Off", HudMode = "off")
+    for t in ["dark", "light", "glass", "compact"]
+        SetCheck(ThemeMenu, t, Theme = t)
     A_IconTip := "MacroPad: " Profile
 }
 
 BuildTray() {
-    global HudMenu
+    global HudMenu, ThemeMenu
     A_TrayMenu.Delete()
     for n in ProfileOrder
         A_TrayMenu.Add(n, ((name, *) => SetProfile(name)).Bind(n))
@@ -1008,12 +1146,365 @@ BuildTray() {
     HudMenu.Add("Always visible", (*) => SetHudMode("pinned"))
     HudMenu.Add("Off", (*) => SetHudMode("off"))
     A_TrayMenu.Add("HUD", HudMenu)
+    ThemeMenu := Menu()
+    for t in ["dark", "light", "glass", "compact"]
+        ThemeMenu.Add(t, ((name, *) => SetTheme(name)).Bind(t))
+    A_TrayMenu.Add("Theme", ThemeMenu)
     A_TrayMenu.Add("Auto-switch by app", ToggleAuto)
     A_TrayMenu.Add("Button preview (debug)", ToggleDebug)
     A_TrayMenu.Add()
+    A_TrayMenu.Add("Settings…", ShowSettings)
+    A_TrayMenu.Add("Export current profile…", ExportProfile)
+    A_TrayMenu.Add("Import profile…", ImportProfile)
+    A_TrayMenu.Add("Check for updates", CheckUpdate)
     A_TrayMenu.Add("Edit profiles.ini", (*) => Run('notepad.exe "' ConfigPath '"'))
     A_TrayMenu.Add("Reload", (*) => Reload())
     A_TrayMenu.Add("Exit", (*) => ExitApp())
+}
+
+SetTheme(t) {
+    global Theme
+    Theme := t
+    SaveState()
+    UpdateTray()
+    HudShow()
+}
+
+; ---------- HUD placement: the monitor with the active window; hide over full screen ----------
+ActiveMonitorArea(&l, &t, &r, &b) {
+    try {
+        WinGetPos(&x, &y, &w, &h, "A")
+        cx := x + w // 2
+        cy := y + h // 2
+        Loop MonitorGetCount() {
+            MonitorGet(A_Index, &ml, &mt, &mr, &mb)
+            if (cx >= ml && cx < mr && cy >= mt && cy < mb) {
+                MonitorGetWorkArea(A_Index, &l, &t, &r, &b)
+                return
+            }
+        }
+    }
+    MonitorGetWorkArea(MonitorGetPrimary(), &l, &t, &r, &b)
+}
+
+; A window with no caption that covers a whole monitor (games, F11 video, presentations).
+IsFullscreen() {
+    try {
+        hwnd := WinExist("A")
+        if !hwnd
+            return false
+        cls := WinGetClass(hwnd)
+        if (cls = "Progman" || cls = "WorkerW" || cls = "Shell_TrayWnd")
+            return false
+        if (WinGetStyle(hwnd) & 0xC00000)
+            return false
+        WinGetPos(&x, &y, &w, &h, hwnd)
+        Loop MonitorGetCount() {
+            MonitorGet(A_Index, &ml, &mt, &mr, &mb)
+            if (x <= ml && y <= mt && x + w >= mr && y + h >= mb)
+                return true
+        }
+    }
+    return false
+}
+
+; ---------- profiles.ini text editing (keeps comments and layout) ----------
+ReadLines() {
+    lines := StrSplit(FileRead(ConfigPath, "UTF-8"), "`n", "`r")
+    while (lines.Length > 0 && lines[lines.Length] = "")
+        lines.Pop()
+    return lines
+}
+
+; s / e = first and last line of [name]; returns false when there is no such section
+SectionRange(lines, name, &s, &e) {
+    s := 0
+    e := 0
+    for i, rawLine in lines {
+        t := Trim(rawLine)
+        if !(SubStr(t, 1, 1) = "[" && SubStr(t, -1) = "]")
+            continue
+        if s {
+            e := i - 1
+            break
+        }
+        if (StrLower(Trim(SubStr(t, 2, StrLen(t) - 2))) = StrLower(name))
+            s := i
+    }
+    if (s && !e)
+        e := lines.Length
+    return s > 0
+}
+
+KeyLineAt(lines, i, key) {
+    t := Trim(lines[i])
+    p := InStr(t, "=")
+    return (p && SubStr(t, 1, 1) != ";" && SubStr(t, 1, 1) != "#" && StrLower(Trim(SubStr(t, 1, p - 1))) = StrLower(key))
+}
+
+IniSetLines(lines, sect, key, val) {
+    if !SectionRange(lines, sect, &s, &e) {
+        lines.Push("")
+        lines.Push("[" sect "]")
+        lines.Push(key "=" val)
+        return
+    }
+    last := s
+    Loop e - s {
+        i := s + A_Index
+        if (Trim(lines[i]) != "")
+            last := i
+        if KeyLineAt(lines, i, key) {
+            lines[i] := key "=" val
+            return
+        }
+    }
+    lines.InsertAt(last + 1, key "=" val)
+}
+
+IniDeleteLines(lines, sect, key) {
+    if !SectionRange(lines, sect, &s, &e)
+        return
+    Loop e - s {
+        i := s + A_Index
+        if KeyLineAt(lines, i, key) {
+            lines.RemoveAt(i)
+            return
+        }
+    }
+}
+
+; Validates the edited file as a whole, writes it, and refreshes the in-memory config.
+CommitLines(lines) {
+    global Cfg, ConfigStamp
+    text := ""
+    for rawLine in lines
+        text .= rawLine "`n"
+    errs := Validate(ParseIni(text))
+    if (errs.Length > 0) {
+        MsgBox("Not saved:`n`n- " errs[1], "MacroPad", 0x10)
+        return false
+    }
+    try FileDelete(ConfigPath)
+    FileAppend(text, ConfigPath, "UTF-8-RAW")
+    Cfg := LoadConfig()
+    ConfigStamp := FileGetTime(ConfigPath, "M")
+    return true
+}
+
+; ---------- settings window ----------
+SettingsKey(btn) => btn ((SGl.Text = "(base)" || SGl.Text = "") ? "" : "." SGl.Text)
+
+ShowSettings(*) {
+    global SG, SGp, SGl, SGacc, SGlv, SGact, SGlbl
+    if IsObject(SG) {
+        SG.Show()
+        return
+    }
+    SG := Gui("+AlwaysOnTop", "MacroPad settings")
+    SG.SetFont("s10", "Segoe UI")
+    SG.AddText("xm", "Profile")
+    SGp := SG.AddDropDownList("x+8 w150", ProfileOrder)
+    SG.AddText("x+18", "Layer")
+    SGl := SG.AddDropDownList("x+8 w150")
+    SG.AddText("x+18", "Accent")
+    SGacc := SG.AddEdit("x+8 w80")
+    bAcc := SG.AddButton("x+6", "Set")
+    SGlv := SG.AddListView("xm w580 r6 -Multi", ["Button", "Action", "Label"])
+    SG.AddText("xm", "Action")
+    SGact := SG.AddEdit("x+8 w320")
+    SG.AddText("x+10", "Label")
+    SGlbl := SG.AddEdit("x+8 w110")
+    bApply := SG.AddButton("xm Default", "Apply")
+    bClear := SG.AddButton("x+8", "Clear")
+    SG.AddText("x+16 w380 cGray", "Exact keys only. Per-app overrides: edit profiles.ini (tray).")
+    SGp.OnEvent("Change", SettingsFill)
+    SGl.OnEvent("Change", SettingsRefresh)
+    SGlv.OnEvent("ItemSelect", SettingsPick)
+    bApply.OnEvent("Click", SettingsApply)
+    bClear.OnEvent("Click", SettingsClear)
+    bAcc.OnEvent("Click", SettingsAccent)
+    SG.OnEvent("Close", SettingsClose)
+    try SGp.Choose(Profile)
+    if !SGp.Value
+        SGp.Choose(1)
+    SettingsFill()
+    SG.Show()
+}
+
+SettingsClose(*) {
+    global SG
+    SG.Destroy()
+    SG := ""
+}
+
+SettingsFill(*) {
+    prof := SGp.Text
+    layers := ["(base)"]
+    for m in ModeList(prof)
+        layers.Push(m)
+    layers.Push("Shift")
+    layers.Push("Double")
+    old := SGl.Text
+    SGl.Delete()
+    SGl.Add(layers)
+    try SGl.Choose(old)
+    if !SGl.Value
+        SGl.Choose(1)
+    SGacc.Value := Cfg[prof].Has("Accent") ? Cfg[prof]["Accent"] : ""
+    SettingsRefresh()
+}
+
+SettingsRefresh(*) {
+    prof := SGp.Text
+    SGlv.Delete()
+    for btn in Buttons {
+        key := SettingsKey(btn)
+        parts := SplitLabel(Cfg[prof].Has(key) ? Cfg[prof][key] : "")
+        SGlv.Add(, btn, parts[1], parts[2])
+    }
+    SGlv.ModifyCol(1, 60)
+    SGlv.ModifyCol(2, 320)
+    SGlv.ModifyCol(3, 150)
+    SGact.Value := ""
+    SGlbl.Value := ""
+}
+
+SettingsPick(ctrl, item, selected) {
+    if !selected
+        return
+    SGact.Value := ctrl.GetText(item, 2)
+    SGlbl.Value := ctrl.GetText(item, 3)
+}
+
+SettingsApply(*) {
+    row := SGlv.GetNext()
+    if !row {
+        MsgBox("Select a button in the list first.", "MacroPad", 0x40)
+        return
+    }
+    btn := SGlv.GetText(row, 1)
+    act := Trim(SGact.Value)
+    lbl := Trim(SGlbl.Value)
+    lines := ReadLines()
+    if (act = "")
+        IniDeleteLines(lines, SGp.Text, SettingsKey(btn))
+    else
+        IniSetLines(lines, SGp.Text, SettingsKey(btn), act (lbl != "" ? " | " lbl : ""))
+    if CommitLines(lines) {
+        SettingsRefresh()
+        Toast("Saved: " SGp.Text " " SettingsKey(btn))
+    }
+}
+
+SettingsClear(*) {
+    SGact.Value := ""
+    SGlbl.Value := ""
+    SettingsApply()
+}
+
+SettingsAccent(*) {
+    v := Trim(SGacc.Value)
+    lines := ReadLines()
+    if (v = "")
+        IniDeleteLines(lines, SGp.Text, "Accent")
+    else
+        IniSetLines(lines, SGp.Text, "Accent", v)
+    if CommitLines(lines)
+        HudShow()
+}
+
+; ---------- export / import a single profile ----------
+ExportProfile(*) {
+    lines := ReadLines()
+    if !SectionRange(lines, Profile, &s, &e)
+        return
+    f := FileSelect("S16", A_Desktop "\" StrReplace(Profile, " ", "-") ".macropad.ini", "Export profile '" Profile "'", "Profile (*.ini)")
+    if (f = "")
+        return
+    out := "; macropad-profiles: profile '" Profile "'`n; Import it from the tray menu.`n`n"
+    Loop e - s + 1
+        out .= lines[s + A_Index - 1] "`n"
+    try FileDelete(f)
+    FileAppend(out, f, "UTF-8-RAW")
+    Toast("Exported: " Profile)
+}
+
+ImportProfile(*) {
+    f := FileSelect(3, A_Desktop, "Import profile", "Profile (*.ini)")
+    if (f = "")
+        return
+    text := FileRead(f, "UTF-8")
+    imp := ParseIni(text)
+    src := StrSplit(text, "`n", "`r")
+    names := []
+    for n, v in imp
+        if (n != "settings" && n != "apps")
+            names.Push(n)
+    if (names.Length = 0) {
+        MsgBox("No profile found in that file.", "MacroPad", 0x10)
+        return
+    }
+    lines := ReadLines()
+    order := ListOf(Cfg["settings"], "Order")
+    for n in names {
+        SectionRange(src, n, &ss, &se)
+        if SectionRange(lines, n, &s, &e) {
+            if (MsgBox("Profile '" n "' already exists. Replace it?", "MacroPad", 0x24) != "Yes")
+                return
+            Loop e - s + 1
+                lines.RemoveAt(s)
+        }
+        lines.Push("")
+        Loop se - ss + 1
+            lines.Push(src[ss + A_Index - 1])
+        if !HasValue(order, n)
+            order.Push(n)
+    }
+    joined := ""
+    for n in order
+        joined .= (joined = "" ? "" : ", ") n
+    IniSetLines(lines, "settings", "Order", joined)
+    if CommitLines(lines) {
+        SaveState()
+        Reload()
+    }
+}
+
+; ---------- update check (only when you ask: one request to the GitHub releases API) ----------
+VerCmp(a, b) {
+    pa := StrSplit(a, ".")
+    pb := StrSplit(b, ".")
+    Loop Max(pa.Length, pb.Length) {
+        x := A_Index <= pa.Length ? Integer("0" RegExReplace(pa[A_Index], "\D.*$")) : 0
+        y := A_Index <= pb.Length ? Integer("0" RegExReplace(pb[A_Index], "\D.*$")) : 0
+        if (x != y)
+            return x > y ? 1 : -1
+    }
+    return 0
+}
+
+CheckUpdate(*) {
+    try {
+        req := ComObject("WinHttp.WinHttpRequest.5.1")
+        req.Open("GET", "https://api.github.com/repos/pi0trdotsys/macropad-profiles/releases/latest", false)
+        req.SetRequestHeader("User-Agent", "macropad-profiles")
+        req.Send()
+        if (req.Status != 200)
+            throw Error("HTTP " req.Status)
+        if !RegExMatch(req.ResponseText, '"tag_name"\s*:\s*"v?([^"]+)"', &m)
+            throw Error("no release found")
+        latest := m[1]
+    } catch as e {
+        MsgBox("Could not check for updates:`n" e.Message, "MacroPad", 0x10)
+        return
+    }
+    if (VerCmp(latest, Version) > 0) {
+        if (MsgBox("Version " latest " is available (you have " Version ").`nOpen the release page?", "MacroPad", 0x24) = "Yes")
+            Run("https://github.com/pi0trdotsys/macropad-profiles/releases/latest")
+    } else {
+        MsgBox("You are up to date (" Version ").", "MacroPad", 0x40)
+    }
 }
 
 ; ---------------- ONE DAEMON AT A TIME ----------------
@@ -1075,6 +1566,32 @@ if (A_Args.Length >= 3 && A_Args[1] = "--resolve") {
     FileAppend(SplitLabel(Lookup(A_Args[2], A_Args[3], A_Args.Length >= 4 ? A_Args[4] : "", A_Args.Length >= 5 ? A_Args[5] : ""))[1] "`n", "*")
     ExitApp(0)
 }
+if (A_Args.Length >= 2 && A_Args[1] = "--test") {
+    ; --test file : lines "Profile|Button|Mode|Exe|Expected" (# = comment); exit 1 on any mismatch
+    total := 0
+    bad := 0
+    for tline in StrSplit(FileRead(A_Args[2], "UTF-8"), "`n", "`r") {
+        tline := Trim(tline)
+        if (tline = "" || SubStr(tline, 1, 1) = "#")
+            continue
+        p := StrSplit(tline, "|")
+        total += 1
+        if (p.Length < 5) {
+            bad += 1
+            FileAppend("BAD LINE: " tline "`n", "*")
+            continue
+        }
+        pr := Trim(p[1])
+        got := Cfg.Has(pr) ? SplitLabel(Lookup(pr, Trim(p[2]), Trim(p[3]), Trim(p[4])))[1] : "<no such profile>"
+        want := Trim(p[5])
+        if !(got == want) {
+            bad += 1
+            FileAppend("FAIL " pr " " Trim(p[2]) " [" Trim(p[3]) "] " Trim(p[4]) ": got '" got "', want '" want "'`n", "*")
+        }
+    }
+    FileAppend((bad ? "FAILED " bad " of " total : "OK: " total " mappings") "`n", "*")
+    ExitApp(bad ? 1 : 0)
+}
 if (A_Args.Length >= 4 && A_Args[1] = "--render") {
     ; --render Profile Mode Out.png [Btn]
     HudInit(false)
@@ -1088,7 +1605,13 @@ if (A_Args.Length >= 4 && A_Args[1] = "--render") {
     KnobAng := 30.0
     KnobTarget := 30.0
     if (A_Args.Length >= 5)
+    {
         FlashT[A_Args[5]] := A_TickCount + 60000   ; far future = full flash in the image
+        LastLabel := LabelFor(A_Args[5])
+        LastTick := A_TickCount + 60000
+    }
+    if (A_Args.Length >= 6)
+        Theme := A_Args[6]
     HudRender()
     ExitApp(HudSavePng(A_Args[4]))
 }
@@ -1100,6 +1623,10 @@ AutoSwitch    := SettingBool("AutoSwitch", false)
 HudMode       := StrLower(Setting("Hud", SettingBool("Overlay", true) ? "auto" : "off"))
 HudAutoHideMs := Integer(Setting("HudAutoHideMs", "2500"))
 HudIdle       := Round(Integer(Setting("HudIdleOpacity", "55")) * 2.55)
+Theme         := StrLower(Setting("Theme", "dark"))
+SoundOn       := SettingBool("Sound", false)
+HudFullscreen := SettingBool("HudInFullscreen", false)
+DoubleMs      := Integer(Setting("DoubleTapMs", "300"))
 Profile       := ProfileOrder[1]
 LoadState()
 

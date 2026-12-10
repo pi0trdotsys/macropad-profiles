@@ -1,0 +1,32 @@
+# Profile | Button | Mode | Exe | Expected action
+# Run:  macropad.exe --test tests\resolve.txt   (CI does this on every push)
+Media|K1|||{Media_Prev}
+Media|K2|||{Media_Play_Pause}
+Media|K3|||{Media_Next}
+Media|K2|Double||{Media_Next}
+Media|L|||{Volume_Down}
+Media|R|||{Volume_Up}
+Media|C|||{Volume_Mute}
+Edytor|R|Zoom||^{WheelUp}
+Edytor|R|Pędzel||]
+Edytor|R|Oś czasu||+{WheelDown}
+Edytor|K1|Shift||^x
+Edytor|K3|Shift||^y
+Edytor|C|||@cycle-mode
+Montaż|K1|||j
+Montaż|L|Klatki||{Left}
+Montaż|L|Cięcia||{Up}
+OBS|K1|||^!+1
+OBS|C|||^!+0
+Claude Code|K1|Nawigacja||{Enter}
+Claude Code|K1|Komendy||@cmd-send
+Claude Code|L|Komendy||@cmd-prev
+Claude Code|R|Przewijanie||{PgDn}
+Claude Code|K2|Double||seq:{Esc};;wait:120;;{Esc}
+Claude Code|K1|Shift||^c
+Spotkania|K1|||^d
+Spotkania|K1||ms-teams.exe|^+m
+Spotkania|K1||Zoom.exe|!a
+Spotkania|C||Teams.exe|^+e
+Okna|K2|||^{Tab}
+Okna|K3|Shift||^t

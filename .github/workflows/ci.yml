@@ -41,6 +41,15 @@ jobs:
           Get-Content $o, $e -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "selftest failed (exit $($p.ExitCode))" }
 
+      - name: Check the action mappings
+        shell: pwsh
+        run: |
+          $o = "$env:RUNNER_TEMP/test-out.txt"; $e = "$env:RUNNER_TEMP/test-err.txt"
+          $p = Start-Process ./dist/macropad.exe -ArgumentList '--test','tests/resolve.txt' -Wait -PassThru `
+            -RedirectStandardOutput $o -RedirectStandardError $e
+          Get-Content $o, $e -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "mapping tests failed (exit $($p.ExitCode))" }
+
       - name: Validate the pad key map
         shell: pwsh
         run: |
