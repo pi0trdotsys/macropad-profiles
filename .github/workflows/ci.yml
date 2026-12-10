@@ -75,6 +75,20 @@ jobs:
             if ($p.ExitCode -ne 0) { throw "$($f.Name) is not a valid profile" }
           }
 
+      - name: Check the HUD renders against tests/golden
+        # Non-blocking until baselines made on this runner are committed (fonts/DPI differ from a dev machine).
+        # Download the "renders" artifact, copy the PNGs into tests/golden and commit them to make this strict.
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/render-check.ps1 -Exe "$PWD/dist/macropad.exe" -OutDir "$PWD/renders"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renders
+          path: renders/
+          if-no-files-found: ignore
+
       - name: Validate the pad key map
         shell: pwsh
         run: |

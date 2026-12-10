@@ -13,7 +13,7 @@ Persistent
 ;  Command line (used by CI and for debugging):
 ;    --selftest                          validate profiles.ini, exit 0/1
 ;    --resolve Profile Btn [Mode] [Exe]  print the action a button resolves to
-;    --render Profile Mode Out.png [Btn] render the HUD to a PNG (Mode "-" = none)
+;    --render Profile Mode Out.png [Btn] [Theme]   render the HUD to a PNG (Mode / Btn "-" = none)
 ; ============================================================
 
 ; Next to the program when profiles.ini is there (install.ps1, zip); otherwise in %APPDATA%\MacroPad
@@ -2140,6 +2140,7 @@ UpdateTray() {
         A_TrayMenu.Uncheck(n)
     A_TrayMenu.Check(Profile)
     SetCheck(A_TrayMenu, "Auto-switch by app", AutoSwitch)
+    SetCheck(A_TrayMenu, "Start with Windows", IsAutostart())
     SetCheck(ToolsMenu, "Button preview (debug)", Debug)
     SetCheck(HudMenu, "Auto-hide", HudMode = "auto")
     SetCheck(HudMenu, "Always visible", HudMode = "pinned")
@@ -2161,6 +2162,7 @@ BuildTray() {
         A_TrayMenu.Add(n, ((name, *) => SetProfile(name)).Bind(n))
     A_TrayMenu.Add()
     A_TrayMenu.Add("Auto-switch by app", ToggleAuto)
+    A_TrayMenu.Add("Start with Windows", ToggleAutostart)
     A_TrayMenu.Add("Settings…", ShowSettings)
     A_TrayMenu.Add()
     ; Look: everything about how the HUD appears
@@ -2202,6 +2204,32 @@ BuildTray() {
     A_TrayMenu.Add("Reload", (*) => Reload())
     A_TrayMenu.Add("Exit", (*) => ExitApp())
 }
+; ---------- start with Windows: a shortcut in the user's Startup folder ----------
+AutostartLink() => A_Startup "\MacroPad.lnk"
+
+IsAutostart() => FileExist(AutostartLink()) != ""
+
+SetAutostart(on) {
+    lnk := AutostartLink()
+    try {
+        if on {
+            if A_IsCompiled
+                FileCreateShortcut(A_ScriptFullPath, lnk, A_ScriptDir, "", "MacroPad profiles")
+            else
+                FileCreateShortcut(A_AhkPath, lnk, A_ScriptDir, '"' A_ScriptFullPath '"', "MacroPad profiles")
+        } else if FileExist(lnk)
+            FileDelete(lnk)
+    } catch as e {
+        MsgBox("Could not change the Startup shortcut:`n" e.Message, "MacroPad", 0x10)
+    }
+}
+
+ToggleAutostart(*) {
+    SetAutostart(!IsAutostart())
+    UpdateTray()
+    Toast(IsAutostart() ? "MacroPad will start with Windows" : "MacroPad will not start with Windows")
+}
+
 SetTheme(t) {
     global Theme
     Theme := t
@@ -2747,7 +2775,7 @@ SettingsPreview() {
 }
 
 ShowSettings(*) {
-    global SG, SGp, SGl, SGacc, SGlv, SGact, SGlbl, SGapp, SGpic, SGnav, SGpages, SGth, SGsz, SGvis, SGas, SGcol, SGart, SGsnd, SGfs
+    global SG, SGp, SGl, SGacc, SGlv, SGact, SGlbl, SGapp, SGpic, SGnav, SGpages, SGth, SGsz, SGvis, SGas, SGcol, SGart, SGsnd, SGfs, SGauto
     if IsObject(SG) {
         SG.Show()
         return
@@ -2822,7 +2850,9 @@ ShowSettings(*) {
     SGart := SG.AddCheckbox("x200 y364 w500 Checked" AlbumArt, "Take the accent colour from the album cover (Media profile)")
     SGsnd := SG.AddCheckbox("x200 y400 w500 Checked" SoundOn, "Beep on profile change and long press")
     SGfs := SG.AddCheckbox("x200 y436 w500 Checked" HudFullscreen, "Show the HUD over full-screen apps")
-    bIni := SG.AddButton("x200 y482 w160", "Edit profiles.ini")
+    SGauto := SG.AddCheckbox("x200 y472 w500 Checked" IsAutostart(), "Start MacroPad with Windows")
+    SGauto.OnEvent("Click", (c, *) => (SetAutostart(c.Value), UpdateTray()))
+    bIni := SG.AddButton("x200 y522 w160", "Edit profiles.ini")
     bIni.OnEvent("Click", (*) => Run('notepad.exe "' ConfigPath '"'))
     for pr in [[SGcol, "HudCollapse"], [SGart, "AlbumArt"], [SGsnd, "Sound"], [SGfs, "HudInFullscreen"]]
         pr[1].OnEvent("Click", SettingsToggle.Bind(pr[2]))
@@ -3233,7 +3263,7 @@ if (A_Args.Length >= 4 && A_Args[1] = "--render") {
     HudFakeVol := 42
     KnobAng := 30.0
     KnobTarget := 30.0
-    if (A_Args.Length >= 5)
+    if (A_Args.Length >= 5 && A_Args[5] != "-")
     {
         FlashT[A_Args[5]] := A_TickCount + 60000   ; far future = full flash in the image
         LastLabel := LabelFor(A_Args[5])
