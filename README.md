@@ -19,6 +19,10 @@ The pad speaks plain F13–F18. A tiny AutoHotkey v2 daemon turns them into cont
 
 </div>
 
+<p align="center">
+  <img src="docs/macropad.svg" alt="Architecture: pad sends F13-F18 over USB to macropad.ahk, which applies the active profile" width="900">
+</p>
+
 ---
 
 ## Why

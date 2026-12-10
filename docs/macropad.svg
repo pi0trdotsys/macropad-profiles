@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" role="img" aria-labelledby="t d">
+  <title id="t">macropad-profiles architecture</title>
+  <desc id="d">A 3-key and knob macro pad sends F13 to F18 over USB to macropad.ahk, which maps them to actions depending on the active profile.</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#58a6ff"/>
+    </marker>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#58a6ff"/>
+      <stop offset="1" stop-color="#a371f7"/>
+    </linearGradient>
+  </defs>
+  <style>
+    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .bg { fill: #0d1117; }
+    .panel { fill: #161b22; stroke: #30363d; stroke-width: 1.5; }
+    .key { fill: #0d1117; stroke: #58a6ff; stroke-width: 1.5; }
+    .knob { fill: #0d1117; stroke: url(#glow); stroke-width: 2; }
+    .ring { fill: none; stroke: #30363d; stroke-width: 1.5; stroke-dasharray: 3 5; }
+    .lbl { fill: #e6edf3; font-size: 14px; font-weight: 700; text-anchor: middle; }
+    .sub { fill: #8b949e; font-size: 11px; text-anchor: middle; }
+    .title { fill: #8b949e; font-size: 11px; letter-spacing: 2px; }
+    .flow { stroke: #58a6ff; stroke-width: 2; stroke-dasharray: 6 6; fill: none; animation: dash 1.2s linear infinite; }
+    .chip { fill: #0d1117; stroke: #30363d; stroke-width: 1.2; }
+    .name { fill: #e6edf3; font-size: 13px; font-weight: 700; }
+    .hint { fill: #8b949e; font-size: 11px; text-anchor: end; }
+    .dot { fill: #3fb950; }
+    .code { fill: #a371f7; font-size: 12px; text-anchor: middle; }
+    @keyframes dash { to { stroke-dashoffset: -24; } }
+    @media (prefers-reduced-motion: reduce) { .flow { animation: none; } }
+  </style>
+
+  <rect class="bg" width="960" height="390" rx="16"/>
+  <text class="title" x="40" y="40">PAD</text>
+  <text class="title" x="400" y="40">HOST</text>
+  <text class="title" x="680" y="40">PROFILES</text>
+
+  <!-- Pad -->
+  <rect class="panel" x="40" y="60" width="300" height="250" rx="18"/>
+  <g>
+    <rect class="key" x="64" y="84" width="76" height="76" rx="12"/>
+    <text class="lbl" x="102" y="118">K1</text><text class="sub" x="102" y="138">F13</text>
+    <rect class="key" x="152" y="84" width="76" height="76" rx="12"/>
+    <text class="lbl" x="190" y="118">K2</text><text class="sub" x="190" y="138">F14</text>
+    <rect class="key" x="240" y="84" width="76" height="76" rx="12"/>
+    <text class="lbl" x="278" y="118">K3</text><text class="sub" x="278" y="138">F15</text>
+  </g>
+  <circle class="ring" cx="190" cy="236" r="46"/>
+  <circle class="knob" cx="190" cy="236" r="30"/>
+  <circle class="dot" cx="190" cy="236" r="4"/>
+  <text class="sub" x="190" y="204" style="text-anchor:middle">F18 press</text>
+  <text class="lbl" x="98" y="240">↺</text><text class="sub" x="98" y="258">F16</text>
+  <text class="lbl" x="282" y="240">↻</text><text class="sub" x="282" y="258">F17</text>
+  <text class="sub" x="190" y="298">3 keys + rotary knob · CH552</text>
+
+  <!-- USB -->
+  <path class="flow" d="M340 185 H394" marker-end="url(#arr)"/>
+  <text class="sub" x="367" y="172">USB HID</text>
+
+  <!-- Daemon -->
+  <rect class="panel" x="400" y="105" width="220" height="160" rx="14"/>
+  <rect x="400" y="105" width="220" height="4" rx="2" fill="url(#glow)"/>
+  <text class="lbl" x="510" y="140">macropad.ahk</text>
+  <text class="code" x="510" y="170">AutoHotkey v2</text>
+  <text class="sub" x="510" y="200">profile × active app</text>
+  <text class="sub" x="510" y="220">long-press → next profile</text>
+  <text class="sub" x="510" y="240">toast · tray · Ctrl+Alt+P</text>
+
+  <!-- Out -->
+  <path class="flow" d="M620 185 H674" marker-end="url(#arr)"/>
+
+  <!-- Profiles -->
+  <g>
+    <rect class="chip" x="680" y="60" width="240" height="32" rx="8"/><text class="name" x="692" y="81">Media</text><text class="hint" x="908" y="81">vol · play · mute</text>
+    <rect class="chip" x="680" y="102" width="240" height="32" rx="8"/><text class="name" x="692" y="123">Edytor</text><text class="hint" x="908" y="123">copy · paste · undo</text>
+    <rect class="chip" x="680" y="144" width="240" height="32" rx="8"/><text class="name" x="692" y="165">Montaż</text><text class="hint" x="908" y="165">J K L · frames</text>
+    <rect class="chip" x="680" y="186" width="240" height="32" rx="8"/><text class="name" x="692" y="207">OBS</text><text class="hint" x="908" y="207">scenes · mic</text>
+    <rect class="chip" x="680" y="228" width="240" height="32" rx="8"/><text class="name" x="692" y="249">Claude Code</text><text class="hint" x="908" y="249">enter · esc · mode</text>
+    <rect class="chip" x="680" y="270" width="240" height="32" rx="8"/><text class="name" x="692" y="291">Okna</text><text class="hint" x="908" y="291">tabs · desktops</text>
+  </g>
+
+  <text class="sub" x="480" y="358" style="text-anchor:middle">flash once · switch profiles in software · edit one .ahk file</text>
+</svg>
