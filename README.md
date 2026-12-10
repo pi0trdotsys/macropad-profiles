@@ -2,7 +2,9 @@
 
 ```
  ┌─────┐ ┌─────┐ ┌─────┐
- │ F13 │ │ F14 │ │ F15 │      ╭───╮
+ │ F13 │ │ F14 │ │ F15 │      ╭──
+The HUD is clickable (keys, knob, profile dots), shrinks into a pill docked at the nearest screen edge when idle (`HudCollapse=0` turns that off; the pill is a mini pad with keys, volume ring and track), animates icon changes, muted keys pulse red, and a first-run welcome explains the controls (tray: How it works). In the `Media` profile the HUD also shows the track that is playing (title, artist, progress bar) when Windows has a media session; it is read by `scripts/media-helper.ps1`, started on demand and stopped after two idle minutes.
+─╮
  └─────┘ └─────┘ └─────┘      │ ◉ │  F16 ↺   F17 ↻   F18 ●
                               ╰───╯
 ```
@@ -25,7 +27,26 @@ The pad speaks plain F13–F18. A tiny AutoHotkey v2 daemon turns them into cont
 
 ---
 
-## Why
+## What is it for?
+
+A 3-key + knob pad is a tiny control surface for things you do all day: mute a call, skip a track, undo, scrub a
+timeline, accept what Claude Code asks. The catch is that the pad stores **one** fixed key map, so out of the box
+it can only ever do one job. **macropad-profiles turns it into seven pads in one**: the same six controls change
+meaning with the app you are in, and a small on-screen HUD always tells you what each key does right now.
+
+|  |  |  |
+|:--:|:--:|:--:|
+| <img src="docs/hud-spotkania.png" width="300" alt="Spotkania"><br>**On a call:** mute, camera, raise hand. Teams, Zoom and Meet each get their own shortcuts. | <img src="docs/hud-media.png" width="300" alt="Media"><br>**Listening:** previous, play/pause, next; the knob is the volume and its press mutes. The HUD shows the track and its cover. | <img src="docs/hud-claude.png" width="300" alt="Claude Code"><br>**Coding with Claude Code:** Enter, Esc, Shift+Tab; the knob scrolls or picks a slash command. |
+| <img src="docs/hud-editor.png" width="300" alt="Edytor"><br>**Editing:** copy, paste, undo; the knob zooms, resizes the brush or moves along the timeline. | <img src="docs/hud-obs.png" width="300" alt="OBS"><br>**Streaming:** three scenes on the keys, the knob flips between scenes, its press mutes the mic. | <img src="docs/hud-windows.png" width="300" alt="Okna"><br>**Moving around Windows:** tabs, show desktop; the knob switches virtual desktops. |
+
+**You switch profiles by holding the knob**, or they follow the app automatically (open Teams and the pad becomes the
+meeting pad, leave it and the previous profile comes back). Hold the knob and press a key for a second layer, double-tap
+a key for a third action. Everything lives in one readable text file, `profiles.ini`, so making your own profile takes minutes.
+
+**Who it's for:** anyone with one of these cheap AliExpress macro pads (CH552, USB `1189:8890`, wired) who wants it to be
+more useful than a media remote. Windows 11, free, flashed once.
+
+## How it works
 
 These pads store **one** key map in firmware, so they can't switch profiles on their own.
 This repo flashes a neutral map once and moves all the logic to the host:
@@ -33,6 +54,8 @@ This repo flashes a neutral map once and moves all the logic to the host:
 ```
  pad ──► F13…F18 ──► macropad ──► profile × mode × active app ──► action
 ```
+
+### Features
 
 - **7 profiles** with sub-**modes** (the knob press cycles them)
 - **Per-app overrides** inside a profile (Teams, Zoom and Meet get their own keys)
@@ -52,12 +75,6 @@ This repo flashes a neutral map once and moves all the logic to the host:
 - **[Profile gallery](docs/gallery/)** (Discord, VS Code, Browser, Presentation); a lone `macropad.exe` creates its own config in `%APPDATA%\MacroPad`
 - **One text config**, `profiles.ini`: save it and it reloads, nothing to re-flash
 - **One-command install**, health-check script, optional compiled `macropad.exe`
-
-<p>
-  <img src="docs/hud-media.png" width="320" alt="HUD, Media">
-  <img src="docs/hud-claude.png" width="320" alt="HUD, Claude Code">
-  <img src="docs/hud-spotkania.png" width="320" alt="HUD, Spotkania">
-</p>
 
 <p align="center">
   <img src="docs/hud-pill.png" width="420" alt="The idle pill, docked to the screen edge">
@@ -94,8 +111,6 @@ powershell -File .\scripts\doctor.ps1
 | Profile | Keys 1 / 2 / 3 | Knob ↺ / ↻ | Knob press |
 |---|---|---|---|
 | `Media` | prev · play/pause · next | volume − / + | mute |
-
-The HUD is clickable (keys, knob, profile dots), shrinks into a pill docked at the nearest screen edge when idle (`HudCollapse=0` turns that off; the pill is a mini pad with keys, volume ring and track), animates icon changes, muted keys pulse red, and a first-run welcome explains the controls (tray: How it works). In the `Media` profile the HUD also shows the track that is playing (title, artist, progress bar) when Windows has a media session; it is read by `scripts/media-helper.ps1`, started on demand and stopped after two idle minutes.
 | `Edytor` | copy · paste · undo | by mode: zoom · brush size · timeline | next mode |
 | `Montaż` | `J` · `K` · `L` | by mode: frame ◂ ▸ · edit point ▴ ▾ | next mode |
 | `OBS` | scene 1 · 2 · 3 | previous / next scene | mute mic |
