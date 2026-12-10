@@ -1,0 +1,16 @@
+# Konfiguracja klawiatury (VID 1189 / PID 8890) dla ch57x-keyboard-tool.
+# Klawiatura wysyla tylko "neutralne" klawisze F13-F18, a wlasciwe akcje
+# zalezne od profilu wykonuje program macropad.ahk na komputerze.
+# UWAGA: skladnia wg dokumentacji narzedzia z pamieci - nie byla jeszcze
+# sprawdzona na Twoim egzemplarzu; narzedzie zwroci blad, jesli cos nie pasuje.
+orientation: normal
+rows: 1
+columns: 3
+knobs: 1
+layers:
+  - buttons:
+      - ["f13", "f14", "f15"]
+    knobs:
+      - ccw: "f16"
+        press: "f18"
+        cw: "f17"
