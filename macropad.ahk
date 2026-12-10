@@ -3229,6 +3229,14 @@ if (errs.Length > 0) {
 ProfileOrder := ListOf(Cfg["settings"], "Order")
 InitIcons()
 
+; command line modes (CI, scripts): an error is printed and exits with 1 instead of waiting in a dialog nobody can click
+CliError(e, mode) {
+    CliOut("ERROR: " e.Message " (line " e.Line ")`n")
+    ExitApp(1)
+}
+if (A_Args.Length >= 1 && SubStr(A_Args[1], 1, 2) = "--")
+    OnError(CliError)
+
 if (A_Args.Length >= 1 && A_Args[1] = "--selftest") {
     CliOut("OK: " ProfileOrder.Length " profiles`n")
     ExitApp(0)
