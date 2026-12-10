@@ -43,7 +43,7 @@ This repo flashes a neutral map once and moves all the logic to the host:
 - **Auto-switch with memory:** leave the app and the previous profile comes back
 - **Themes** (dark, light, glass, compact), optional beep, HUD follows the active monitor and stays out of full-screen apps
 - **Settings window** and **export / import of a single profile** from the tray, update check on demand
-- **Vector icons** on the keys (`[mic] Mute`), accent colour from the profile, the foreground app's icon or the wallpaper
+- **Adaptive vector icons** on the keys (`[mic] Mute`; play/pause follows what is audible, mute and volume follow the system, a muted mic turns red), accent colour from the profile, the foreground app's icon or the wallpaper
 - **Pad status in the tray** (icon turns into a grey ring when the pad is unplugged), **Flash pad…** from the menu
 - **Hold-to-repeat** (`Repeat=K1,K2`), knob **sensitivity / acceleration** (`KnobDiv`, `KnobAccel`)
 - **Settings window with live HUD preview**, per-app editing, **diagnostic report** for bug reports
@@ -132,6 +132,7 @@ LongPressMs=600
 AutoSwitch=0                            ; follow the foreground app
 Hud=auto                                ; auto (fades out) | pinned (stays dimmed) | off
 HudAutoHideMs=2500
+HudSize=85                              ; percent of the full size (also in the tray menu)
 HudIdleOpacity=55                       ; percent, used by "pinned"
 Theme=dark                              ; dark | light | glass | compact
 Sound=0                                 ; quiet beep on profile / mode change

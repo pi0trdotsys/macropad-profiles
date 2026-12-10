@@ -40,7 +40,7 @@ LastExe      := ""
 ToastGui     := ""
 ConfigStamp  := ""
 
-Version       := "1.2.0"
+Version       := "1.3.0"
 Theme         := "dark"        ; dark | light | glass | compact
 SoundOn       := false
 HudFullscreen := false         ; show the HUD over full-screen windows too
@@ -55,6 +55,7 @@ ReservedModes := ["Shift", "Double"]
 IgnoreExes    := ["explorer.exe", "ShellExperienceHost.exe", "SearchHost.exe", "StartMenuExperienceHost.exe",
                   "LockApp.exe", "AutoHotkey64.exe", "AutoHotkey32.exe", "macropad.exe"]
 ThemeMenu     := ""
+SizeMenu      := ""
 AccentMenu    := ""
 AccentSource  := "profile"     ; profile | app | wallpaper
 AccentCache   := Map()
@@ -69,6 +70,10 @@ RepeatMs      := 80
 KnobLast      := Map()
 KnobRapid     := Map()
 KnobAcc       := Map()
+HudSize       := 85            ; percent of the full size
+LastSound     := 0             ; tick of the last audible output (for the play / pause icon)
+AudioMeter    := 0
+AudioMeterT   := 0
 PreviewExe    := ""
 PreviewN      := 0
 PreviewFile   := ""
@@ -190,6 +195,9 @@ Validate(c) {
     if (c.Has("settings") && c["settings"].Has("Theme")
         && !HasValue(["dark", "light", "glass", "compact"], c["settings"]["Theme"]))
         errs.Push("[settings] Theme must be dark, light, glass or compact")
+    if (c.Has("settings") && c["settings"].Has("HudSize")
+        && !(RegExMatch(c["settings"]["HudSize"], "^\d+$") && c["settings"]["HudSize"] >= 50 && c["settings"]["HudSize"] <= 150))
+        errs.Push("[settings] HudSize must be a percentage from 50 to 150")
     if (c.Has("settings") && c["settings"].Has("AccentSource")
         && !HasValue(["profile", "app", "wallpaper"], c["settings"]["AccentSource"]))
         errs.Push("[settings] AccentSource must be profile, app or wallpaper")
@@ -688,11 +696,11 @@ AutoCheck() {
 ; ---------------- STATE ----------------
 SaveState() {
     try FileDelete(StatePath)
-    try FileAppend(Profile "`n" (AutoSwitch ? "1" : "0") "`n" HudMode "`n" Theme "`n" AccentSource "`n", StatePath, "UTF-8-RAW")
+    try FileAppend(Profile "`n" (AutoSwitch ? "1" : "0") "`n" HudMode "`n" Theme "`n" AccentSource "`n" HudSize "`n", StatePath, "UTF-8-RAW")
 }
 
 LoadState() {
-    global Profile, AutoSwitch, HudMode, Theme, AccentSource
+    global Profile, AutoSwitch, HudMode, Theme, AccentSource, HudSize
     if !FileExist(StatePath)
         return
     lines := StrSplit(FileRead(StatePath, "UTF-8"), "`n", "`r")
@@ -706,6 +714,8 @@ LoadState() {
         Theme := lines[4]
     if (lines.Length >= 5 && HasValue(["profile", "app", "wallpaper"], lines[5]))
         AccentSource := lines[5]
+    if (lines.Length >= 6 && RegExMatch(lines[6], "^\d+$") && lines[6] >= 50 && lines[6] <= 150)
+        HudSize := Integer(lines[6])
 }
 
 ; ---------------- TOAST (errors and debug only) ----------------
@@ -753,7 +763,7 @@ HudInit(createWindow := true) {
     DllCall("gdiplus\GdiplusStartup", "Ptr*", &token, "Ptr", si, "Ptr", 0)
     GdipToken := token
     if createWindow {
-        HudScale := A_ScreenDPI / 96
+        HudScale := A_ScreenDPI / 96 * HudSize / 100
         HudGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x80000 +E0x20 +E0x08000000")
         HudGui.Show("NA x-32000 y-32000 w1 h1")
         HudHwnd := HudGui.Hwnd
@@ -978,6 +988,7 @@ HudRender() {
         FillCircle(Col(0x44, accent), M + 28 * s, cy, 8 * s)
         FillCircle(Col(0xFF, accent), M + 28 * s, cy, 5 * s)
         GText(Profile, M + 46 * s, M, 160 * s, H, 16 * s, Col(0xFF, ink), 0, 0, 1, "Segoe UI Semibold")
+        FillCircle(Col(0xFF, (PadPresent = 1) ? 0x3FB950 : (PadPresent = 0 ? 0xF85149 : muted)), M + W - 11 * s, cy, 3.2 * s)
         recent := (A_TickCount - LastTick < 1300 && LastLabel != "")
         txt := Shifted ? "SHIFT" : (recent ? LastLabel : StrUpper(mode))
         if (txt != "") {
@@ -1032,7 +1043,8 @@ HudRender() {
         keyInk := Col(0xFF, Lerp(ink, 0x0B0F14, f * 0.85))
         ic := IconFor(btn)
         if (ic != "") {
-            DrawIcon(ic, kx + 39 * s, yb + 28 * s, 26 * s, keyInk)
+            ic := AdaptIcon(ic, &ov)
+            DrawIcon(ic, kx + 39 * s, yb + 28 * s, 26 * s, (ov >= 0 && f < 0.3) ? Col(0xFF, ov) : keyInk)
             GText(LabelFor(btn), kx + 4 * s, yb + 44 * s, 70 * s, 20 * s, 11 * s, keyInk, 0, 1, 1)
         } else {
             GText(LabelFor(btn), kx + 4 * s, yb + 17 * s, 70 * s, 46 * s, 12.5 * s, keyInk, 0, 1, 1)
@@ -1065,8 +1077,10 @@ HudRender() {
     FillCircle(Col(0xFF, Lerp(accent, white, 0.25)), kcx + 20 * s * Cos(rad), kcy + 20 * s * Sin(rad), 3 * s)
     knobInk := Col(0xFF, Lerp(ink, 0x0B0F14, fc * 0.85))
     kic := IconFor("C")
-    if (kic != "")
-        DrawIcon(kic, kcx, kcy, 20 * s, knobInk)
+    if (kic != "") {
+        kic := AdaptIcon(kic, &kov)
+        DrawIcon(kic, kcx, kcy, 20 * s, (kov >= 0 && fc < 0.3) ? Col(0xFF, kov) : knobInk)
+    }
     else
         GText(LabelFor("C"), kcx - 21 * s, kcy - 9 * s, 42 * s, 18 * s, 10.5 * s, knobInk, 0, 1, 1)
     if (LongProg > 0)
@@ -1109,6 +1123,11 @@ HudRender() {
             px += dd + gp
         }
     }
+
+    ; connection status of the pad, bottom left
+    sc := (PadPresent = 1) ? 0x3FB950 : (PadPresent = 0 ? 0xF85149 : muted)
+    FillCircle(Col(0xFF, sc), M + 24 * s, py, 3.5 * s)
+    GText(PadPresent = 1 ? "Pad" : (PadPresent = 0 ? "Pad not found" : "Pad ?"), M + 32 * s, py - 8 * s, 120 * s, 16 * s, 10 * s, Col(0xD0, PadPresent = 0 ? sc : muted), 0, 0, 1)
 }
 
 HudPresent() {
@@ -1231,9 +1250,7 @@ HudPoll() {
         SetTimer(HudPoll, 0)
         return
     }
-    if !HasVolume()
-        return
-    now := CurrentVol() "|" CurrentMute()
+    now := CurrentVol() "|" CurrentMute() "|" IsPlaying() "|" MicMuted() "|" PadPresent
     if (now != HudLastVol) {
         HudLastVol := now
         HudRender()
@@ -1285,12 +1302,14 @@ UpdateTray() {
         SetCheck(ThemeMenu, t, Theme = t)
     for a in ["profile", "app", "wallpaper"]
         SetCheck(AccentMenu, a, AccentSource = a)
+    for sz in [70, 85, 100]
+        SetCheck(SizeMenu, sz "%", HudSize = sz)
     A_IconTip := "MacroPad: " Profile (PadPresent = 0 ? " (pad not found)" : "")
     TrayIcon()
 }
 
 BuildTray() {
-    global HudMenu, ThemeMenu, AccentMenu
+    global HudMenu, ThemeMenu, AccentMenu, SizeMenu
     A_TrayMenu.Delete()
     for n in ProfileOrder
         A_TrayMenu.Add(n, ((name, *) => SetProfile(name)).Bind(n))
@@ -1304,6 +1323,10 @@ BuildTray() {
     for t in ["dark", "light", "glass", "compact"]
         ThemeMenu.Add(t, ((name, *) => SetTheme(name)).Bind(t))
     A_TrayMenu.Add("Theme", ThemeMenu)
+    SizeMenu := Menu()
+    for sz in [70, 85, 100]
+        SizeMenu.Add(sz "%", ((p, *) => SetHudSize(p)).Bind(sz))
+    A_TrayMenu.Add("HUD size", SizeMenu)
     AccentMenu := Menu()
     for a in ["profile", "app", "wallpaper"]
         AccentMenu.Add(a, ((name, *) => SetAccentSource(name)).Bind(a))
@@ -1359,6 +1382,71 @@ InitIcons() {
     Icons["copy"] := [["R", 8, 8, 12, 12, 2], ["R", 4, 4, 12, 12, 2]]
     Icons["paste"] := [["R", 5, 5, 14, 16, 2], ["R", 9, 3, 6, 4, 1]]
     Icons["rec"] := [["C", 12, 12, 7]]
+    Icons["micoff"] := [["R", 9, 3, 6, 11, 3], ["A", 12, 11, 7, 0, 180], ["L", 12, 18, 12, 21], ["L", 9, 21, 15, 21], ["L", 4, 3, 20, 21]]
+}
+
+; ---------- adaptive icons: they follow the real state ----------
+; Is something audible on the default output? Sampled every 300 ms; "playing" holds for 1.5 s.
+SampleAudio() {
+    global AudioMeter, AudioMeterT, LastSound
+    try {
+        if (!AudioMeter || A_TickCount - AudioMeterT > 60000) {   ; the default device can change
+            enum := ComObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}", "{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+            dev := 0
+            ComCall(4, enum, "UInt", 0, "UInt", 1, "Ptr*", &dev)
+            iid := Buffer(16)
+            DllCall("ole32\CLSIDFromString", "WStr", "{C02216F6-8C67-4B5B-9D00-D008E73E0064}", "Ptr", iid)
+            m := 0
+            ComCall(3, dev, "Ptr", iid, "UInt", 23, "Ptr", 0, "Ptr*", &m)
+            AudioMeter := m
+            AudioMeterT := A_TickCount
+        }
+        pk := 0.0
+        ComCall(3, AudioMeter, "Float*", &pk)
+        if (pk > 0.001)
+            LastSound := A_TickCount
+    } catch {
+        AudioMeter := 0
+    }
+}
+
+IsPlaying() => (A_TickCount - LastSound < 1500)
+
+MicMuted() {
+    try
+        return SoundGetMute(, "Microphone")
+    catch
+        return false
+}
+
+; The icon actually drawn for a label icon, plus an optional colour override (-1 = none).
+AdaptIcon(name, &col) {
+    col := -1
+    switch StrLower(name) {
+        case "playpause":
+            return IsPlaying() ? "pause" : "play"
+        case "mute":
+            if CurrentMute() {
+                col := 0xF85149
+                return "mute"
+            }
+            return CurrentVol() < 40 ? "voldown" : "volup"
+        case "mic":
+            if MicMuted() {
+                col := 0xF85149
+                return "micoff"
+            }
+    }
+    return name
+}
+
+SetHudSize(pct) {
+    global HudSize, HudScale
+    HudSize := pct
+    HudScale := A_ScreenDPI / 96 * HudSize / 100
+    SaveState()
+    UpdateTray()
+    HudShow()
 }
 
 GLine(argb, w, x1, y1, x2, y2) {
@@ -1501,7 +1589,7 @@ PadCheck() {
     PadPresent := present
     UpdateTray()
     if (was != -1)
-        Toast(present ? "Pad connected" : "Pad disconnected: replug it")
+        HudShow()                      ; the HUD shows the new connection state
 }
 
 ; round tray icon in the profile colour; grey ring with a slash while the pad is missing
@@ -2130,6 +2218,8 @@ if (A_Args.Length >= 4 && A_Args[1] = "--render") {
         if (m = A_Args[3])
             ModeIdx[Profile] := i
     HudBackdrop := Col(0xFF, 0x0D1117)
+    HudScale := HudSize / 100
+    PadPresent := 1
     HudFakeVol := 42
     KnobAng := 30.0
     KnobTarget := 30.0
@@ -2156,6 +2246,7 @@ Theme         := StrLower(Setting("Theme", "dark"))
 SoundOn       := SettingBool("Sound", false)
 HudFullscreen := SettingBool("HudInFullscreen", false)
 DoubleMs      := Integer(Setting("DoubleTapMs", "300"))
+HudSize       := Integer(Setting("HudSize", "85"))
 RepeatDelay   := Integer(Setting("RepeatDelayMs", "400"))
 RepeatMs      := Integer(Setting("RepeatMs", "80"))
 AccentSource  := StrLower(Setting("AccentSource", "profile"))
@@ -2178,6 +2269,8 @@ HudApplyMode()
 PadCheck()
 UpdateTray()
 SetTimer(PadCheck, 5000)
+SampleAudio()
+SetTimer(SampleAudio, 300)
 ConfigStamp := FileGetTime(ConfigPath, "M")
 SetTimer(WatchConfig, 2000)
 SetTimer(AutoCheck, 300)
