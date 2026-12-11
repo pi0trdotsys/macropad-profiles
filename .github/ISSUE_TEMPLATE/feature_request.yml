@@ -1,0 +1,14 @@
+name: Feature request
+description: Suggest an idea or improvement
+title: "[Feature]: "
+body:
+  - type: textarea
+    attributes:
+      label: Problem or motivation
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed solution
+      description: How would you like it to work? Alternatives are welcome too.
