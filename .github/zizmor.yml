@@ -1,5 +1,6 @@
 # Accepted zizmor findings. Everything else is checked by the lint-workflows job.
+# Entries are file-level on purpose: a file:line:col pin breaks as soon as an edit shifts the lines.
 rules:
   artipacked:
     ignore:
-      - goldens.yml:14:9 # the job pushes a commit and needs the checkout credentials
+      - goldens.yml # the job pushes a commit and needs the checkout credentials
