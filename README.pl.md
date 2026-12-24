@@ -96,7 +96,7 @@ Pad wysyła klawisze od F13 do F18, których zwykłe klawiatury nie mają. Progr
 
 ## Profile
 
-Cztery profile mają polskie nazwy. Żeby zmienić nazwę, popraw sekcję profilu, `Order` i `[apps]` w `profiles.ini`.
+Program mówi po polsku i po angielsku: tak jak Windows albo jak wybierzesz w **Wygląd → Language · Język**. Poza polskim Windows gotowe profile dostają angielskie nazwy. Żeby zmienić nazwę, popraw sekcję profilu, `Order` i `[apps]` w `profiles.ini`.
 
 | Profil | Klawisze 1 / 2 / 3 | Pokrętło ↺ / ↻ | Naciśnięcie pokrętła |
 |---|---|---|---|
@@ -110,7 +110,7 @@ Cztery profile mają polskie nazwy. Żeby zmienić nazwę, popraw sekcję profil
 
 W trybie `Komendy` profilu `Claude Code` pokrętło wybiera polecenie, na przykład `/clear` albo `/compact`, a klawisz 1 wpisuje je i naciska Enter.
 
-Więcej profili czeka w [galerii](docs/gallery/): Discord, VS Code, przeglądarka i prezentacje. Pobierz jeden z nich i wybierz w menu **Tools → Import profile…**.
+Więcej profili czeka w [galerii](docs/gallery/): Discord, VS Code, przeglądarka i prezentacje. Pobierz jeden z nich i wybierz w menu **Narzędzia → Importuj profil…**.
 
 <details>
 <summary><b>Skróty do ustawienia w OBS</b></summary>
@@ -138,7 +138,7 @@ Przypisz je w OBS w **Ustawienia → Skróty klawiszowe**:
 
 ## Konfiguracja
 
-Użyj **Settings…** w menu albo zmień `profiles.ini`:
+Użyj **Ustawienia…** w menu albo zmień `profiles.ini`:
 
 ```ini
 [Edytor]
@@ -168,7 +168,7 @@ Zacznij od `scripts\doctor.ps1`, który sprawdza większość tych rzeczy.
 - **`CH57x keyboard device not found`:** odłącz pada i podłącz go ponownie. Jeśli to nie pomaga, uruchom ponownie Windows.
 - **`Several compatible devices are found`:** uruchom ponownie Windows i spróbuj jeszcze raz. Gdy błąd wraca, dodaj `--address` z jednym z podanych adresów.
 - **Narzędzie do wgrywania się zawiesza:** podłącz pada ponownie albo zrestartuj komputer. Instalator sam przerywa po 25 sekundach.
-- **Klawisze są wgrane, ale nic się nie dzieje:** włącz **Tools → Button preview (debug)**. Jeśli po naciśnięciu klawiszy nie widać nazw, wgrywanie się nie udało.
+- **Klawisze są wgrane, ale nic się nie dzieje:** włącz **Narzędzia → Podgląd przycisków (diagnostyka)**. Jeśli po naciśnięciu klawiszy nie widać nazw, wgrywanie się nie udało.
 - **Profile zmieniają się same:** sprawdź, czy **Auto-switch by app** jest wyłączone i czy działa tylko jedna kopia programu.
 - **Przytrzymanie pokrętła nic nie robi:** niektóre pady zgłaszają naciśnięcie i puszczenie w tej samej chwili. Użyj menu albo `Ctrl`+`Alt`+`P`.
 - **Antywirus ostrzega przed plikiem `.exe`:** zdarza się to ze skompilowanymi programami AutoHotkey. Użyj `macropad.ahk` albo zbuduj `.exe` samodzielnie.

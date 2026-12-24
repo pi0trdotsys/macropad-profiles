@@ -24,9 +24,9 @@ It is made for the wired pads with a CH552 chip sold on AliExpress (USB ID `1189
 
 | Meetings | Music | Claude Code |
 |:---:|:---:|:---:|
-| <img src="docs/hud-spotkania.png" alt="Meetings profile: mute, camera and raise hand on the keys, volume on the knob" width="270"> | <img src="docs/hud-media.png" alt="Media profile: previous, play or pause and next on the keys, volume on the knob" width="270"> | <img src="docs/hud-claude.png" alt="Claude Code profile: Enter, Esc and Shift+Tab on the keys, up and down on the knob" width="270"> |
+| <img src="docs/en/hud-meetings.png" alt="Meetings profile: mute, camera and raise hand on the keys, volume on the knob" width="270"> | <img src="docs/en/hud-media.png" alt="Media profile: previous, play or pause and next on the keys, volume on the knob" width="270"> | <img src="docs/en/hud-claude.png" alt="Claude Code profile: Enter, Esc and Shift+Tab on the keys, up and down on the knob" width="270"> |
 | **Editing** | **OBS** | **Windows** |
-| <img src="docs/hud-editor.png" alt="Editing profile: copy, paste and undo on the keys, zoom on the knob" width="270"> | <img src="docs/hud-obs.png" alt="OBS profile: three scenes on the keys, previous and next scene on the knob, microphone under its press" width="270"> | <img src="docs/hud-windows.png" alt="Windows profile: previous tab, next tab and desktop on the keys, virtual desktops on the knob" width="270"> |
+| <img src="docs/en/hud-editing.png" alt="Editing profile: copy, paste and undo on the keys, zoom on the knob" width="270"> | <img src="docs/en/hud-obs.png" alt="OBS profile: three scenes on the keys, previous and next scene on the knob, microphone under its press" width="270"> | <img src="docs/en/hud-windows.png" alt="Windows profile: previous tab, next tab and desktop on the keys, virtual desktops on the knob" width="270"> |
 
 <p align="center">
   <img src="docs/hud-pill.png" alt="The panel shrunk to a pill with the current track, three keys and the knob" width="400"><br>
@@ -91,24 +91,24 @@ If you used `macropad-setup.exe`, download the new one and run it. Both ways kee
 The pad sends keys F13 to F18, which ordinary keyboards do not have. The program catches them and picks the action from the profile, its mode and the active app. That is why you never have to flash the pad again.
 
 <p align="center">
-  <img src="docs/macropad.svg" alt="Diagram: the pad sends F13 to F18 over USB to macropad.ahk, which applies the active profile" width="900">
+  <img src="docs/en/macropad.svg" alt="Diagram: the pad sends F13 to F18 over USB to macropad.ahk, which applies the active profile" width="900">
 </p>
 
 ## Profiles
 
-Four profiles have Polish names. To rename one, change its section, `Order` and `[apps]` in `profiles.ini`.
+The program speaks English and Polish: like Windows, or as you pick in **Look → Language · Język**. On a Polish Windows the ready profiles get Polish names. To rename a profile, change its section, `Order` and `[apps]` in `profiles.ini`.
 
 | Profile | Keys 1 / 2 / 3 | Knob ↺ / ↻ | Knob press |
 |---|---|---|---|
 | `Media` | previous · play or pause · next | volume | mute |
-| `Edytor` (editing) | copy · paste · undo | zoom, brush size or timeline | next mode |
-| `Montaż` (video cutting) | `J` · `K` · `L` | frame or edit point | next mode |
+| `Editing` | copy · paste · undo | zoom, brush size or timeline | next mode |
+| `Video` (cutting) | `J` · `K` · `L` | frame or edit point | next mode |
 | `OBS` | scene 1 · 2 · 3 | previous or next scene | mute microphone |
 | `Claude Code` | `Enter` · `Esc` · `Shift`+`Tab` | `↑` `↓`, scrolling or slash commands | next mode |
-| `Spotkania` (meetings) | mute · camera · raise hand | volume | mute, in Teams and Zoom share screen |
-| `Okna` (Windows) | previous tab · next tab · desktop | virtual desktops | Task View |
+| `Meetings` | mute · camera · raise hand | volume | mute, in Teams and Zoom share screen |
+| `Windows` | previous tab · next tab · desktop | virtual desktops | Task View |
 
-In the `Komendy` mode of `Claude Code` the knob picks a command such as `/clear` or `/compact`, and key 1 types it and presses Enter.
+In the `Commands` mode of `Claude Code` the knob picks a command such as `/clear` or `/compact`, and key 1 types it and presses Enter.
 
 More profiles are waiting in the [gallery](docs/gallery/): Discord, VS Code, browser and presentations. Download one and choose **Tools → Import profile…** in the menu.
 
@@ -141,7 +141,7 @@ Assign them in OBS under **Settings → Hotkeys**:
 Use **Settings…** in the menu or edit `profiles.ini`:
 
 ```ini
-[Edytor]
+[Editing]
 Accent=#a371f7                  ; colour of this profile
 K1=^c | Copy                    ; Ctrl+C, and the name shown on the panel
 K1.Shift=^x | Cut               ; while you hold the knob

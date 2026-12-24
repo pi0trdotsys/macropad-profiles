@@ -21,6 +21,9 @@ Persistent
 DataDir    := FileExist(A_ScriptDir "\profiles.ini") ? A_ScriptDir : A_AppData "\MacroPad"
 ConfigPath := DataDir "\profiles.ini"
 StatePath  := DataDir "\state.txt"
+Lang       := PickLanguage("auto")      ; pl | en, set again from Language= once profiles.ini is read
+ThemeIds   := ["dark", "light", "glass", "compact"]
+AccentIds  := ["profile", "app", "wallpaper"]
 Buttons    := ["K1", "K2", "K3", "L", "R", "C"]
 Builtins   := ["cycle-mode", "next-profile", "cmd-next", "cmd-prev", "cmd-send"]
 PhysKeys   := Map("F13", "K1", "F14", "K2", "F15", "K3",
@@ -220,32 +223,49 @@ SplitLabel(raw) {
     return [raw, ""]
 }
 
+; ---------------- LANGUAGE ----------------
+; Polish on a Polish Windows, English on any other, or the one from Language= in [settings] (MACROPAD_LANG wins, for tests).
+PickLanguage(choice) {
+    forced := EnvGet("MACROPAD_LANG")
+    if (forced = "pl" || forced = "en")
+        return forced
+    if (choice = "pl" || choice = "en")
+        return choice
+    return (DllCall("GetUserDefaultUILanguage", "UShort") & 0x3FF) = 0x15 ? "pl" : "en"
+}
+
+; Every text on the screen goes through here; tests/check_texts.py fails when one of the languages is missing.
+Tr(en, pl) => Lang = "pl" ? pl : en
+
 ; ---------------- VALIDATION ----------------
 Validate(c) {
     errs := []
     if (c.Count = 0) {
-        errs.Push("profiles.ini not found or empty: " ConfigPath)
+        errs.Push(Format(Tr("profiles.ini not found or empty: {1}", "Nie ma pliku profiles.ini albo jest pusty: {1}"), ConfigPath))
         return errs
     }
     order := c.Has("settings") ? ListOf(c["settings"], "Order") : []
     if (order.Length = 0)
-        errs.Push("[settings] Order is missing or empty")
+        errs.Push(Tr("[settings] Order is missing or empty", "[settings] Brakuje Order albo jest puste"))
     if (c.Has("settings") && c["settings"].Has("Hud")
         && !HasValue(["auto", "pinned", "off"], c["settings"]["Hud"]))
-        errs.Push("[settings] Hud must be auto, pinned or off")
+        errs.Push(Tr("[settings] Hud must be auto, pinned or off", "[settings] Hud musi mieć wartość auto, pinned albo off"))
     if (c.Has("settings") && c["settings"].Has("Theme")
         && !HasValue(["dark", "light", "glass", "compact"], c["settings"]["Theme"]))
-        errs.Push("[settings] Theme must be dark, light, glass or compact")
+        errs.Push(Tr("[settings] Theme must be dark, light, glass or compact", "[settings] Theme musi mieć wartość dark, light, glass albo compact"))
     if (c.Has("settings") && c["settings"].Has("HudSize")
         && !(RegExMatch(c["settings"]["HudSize"], "^\d+$") && c["settings"]["HudSize"] >= 50 && c["settings"]["HudSize"] <= 150))
-        errs.Push("[settings] HudSize must be a percentage from 50 to 150")
+        errs.Push(Tr("[settings] HudSize must be a percentage from 50 to 150", "[settings] HudSize musi być liczbą procent od 50 do 150"))
     if (c.Has("settings") && c["settings"].Has("AccentSource")
         && !HasValue(["profile", "app", "wallpaper"], c["settings"]["AccentSource"]))
-        errs.Push("[settings] AccentSource must be profile, app or wallpaper")
+        errs.Push(Tr("[settings] AccentSource must be profile, app or wallpaper", "[settings] AccentSource musi mieć wartość profile, app albo wallpaper"))
+    if (c.Has("settings") && c["settings"].Has("Language")
+        && !HasValue(["auto", "pl", "en"], c["settings"]["Language"]))
+        errs.Push(Tr("[settings] Language must be auto, pl or en", "[settings] Language musi mieć wartość auto, pl albo en"))
 
     for name in order {
         if !c.Has(name) {
-            errs.Push("Profile '" name "' is listed in Order but has no [" name "] section")
+            errs.Push(Format(Tr("Profile '{1}' is listed in Order but has no [{1}] section", "Profil „{1}” jest w Order, ale nie ma sekcji [{1}]"), name))
             continue
         }
         sec := c[name]
@@ -256,55 +276,55 @@ Validate(c) {
                 continue
             if (key = "Accent") {
                 if !RegExMatch(val, "i)^#?[0-9a-f]{6}$")
-                    errs.Push("[" name "] Accent must look like #58a6ff")
+                    errs.Push(Format(Tr("[{1}] Accent must look like #58a6ff", "[{1}] Accent musi wyglądać tak: #58a6ff"), name))
                 continue
             }
             if (key = "Repeat") {
                 for b in ListOf(sec, "Repeat")
                     if !HasValue(Buttons, b)
-                        errs.Push("[" name "] Repeat lists unknown button '" b "'")
+                        errs.Push(Format(Tr("[{1}] Repeat lists unknown button '{2}'", "[{1}] Repeat ma nieznany przycisk „{2}”"), name, b))
                 continue
             }
             if (key = "KnobDiv" && !RegExMatch(val, "^[1-9]\d*$")) {
-                errs.Push("[" name "] KnobDiv must be a whole number >= 1")
+                errs.Push(Format(Tr("[{1}] KnobDiv must be a whole number >= 1", "[{1}] KnobDiv musi być liczbą całkowitą >= 1"), name))
                 continue
             }
             if (key = "KnobAccel" && !RegExMatch(val, "^[01]$")) {
-                errs.Push("[" name "] KnobAccel must be 0 or 1")
+                errs.Push(Format(Tr("[{1}] KnobAccel must be 0 or 1", "[{1}] KnobAccel musi być 0 albo 1"), name))
                 continue
             }
             if (key = "KnobDiv" || key = "KnobAccel")
                 continue
             parts := SplitKey(key)
             if !HasValue(Buttons, parts[1]) {
-                errs.Push("[" name "] unknown button in '" key "' (use K1 K2 K3 L R C)")
+                errs.Push(Format(Tr("[{1}] unknown button in '{2}' (use K1 K2 K3 L R C)", "[{1}] nieznany przycisk w „{2}” (są K1 K2 K3 L R C)"), name, key))
                 continue
             }
             if (parts[2] != "" && !HasValue(modes, parts[2]) && !HasValue(ReservedModes, parts[2]))
-                errs.Push("[" name "] '" key "' uses mode '" parts[2] "' that is not listed in Modes")
+                errs.Push(Format(Tr("[{1}] '{2}' uses mode '{3}' that is not listed in Modes", "[{1}] „{2}” używa trybu „{3}”, którego nie ma w Modes"), name, key, parts[2]))
             if (parts[2] = "Double" && !HasValue(["K1", "K2", "K3"], parts[1]))
-                errs.Push("[" name "] '" key "': only keys K1-K3 can have a Double action")
+                errs.Push(Format(Tr("[{1}] '{2}': only keys K1-K3 can have a Double action", "[{1}] „{2}”: akcję Double mogą mieć tylko klawisze K1-K3"), name, key))
             act := SplitLabel(val)[1]
             if (SubStr(act, 1, 4) = "seq:" && Trim(SubStr(act, 5)) = "")
-                errs.Push("[" name "] '" key "' has an empty seq:")
+                errs.Push(Format(Tr("[{1}] '{2}' has an empty seq:", "[{1}] „{2}” ma puste seq:"), name, key))
             if (SubStr(act, 1, 1) = "@" && !HasValue(Builtins, SubStr(act, 2)))
-                errs.Push("[" name "] '" key "' uses unknown built-in '" act "'")
+                errs.Push(Format(Tr("[{1}] '{2}' uses unknown built-in '{3}'", "[{1}] „{2}” używa nieznanej akcji wbudowanej „{3}”"), name, key, act))
             actions += 1
         }
         if (actions = 0)
-            errs.Push("[" name "] has no actions")
+            errs.Push(Format(Tr("[{1}] has no actions", "[{1}] nie ma żadnych akcji"), name))
         if (sec.Has("CommandMode")) {
             if !HasValue(modes, sec["CommandMode"])
-                errs.Push("[" name "] CommandMode '" sec["CommandMode"] "' is not listed in Modes")
+                errs.Push(Format(Tr("[{1}] CommandMode '{2}' is not listed in Modes", "[{1}] CommandMode „{2}” nie ma w Modes"), name, sec["CommandMode"]))
             if (ListOf(sec, "Commands").Length = 0)
-                errs.Push("[" name "] CommandMode is set but Commands is empty")
+                errs.Push(Format(Tr("[{1}] CommandMode is set but Commands is empty", "[{1}] Jest CommandMode, ale Commands jest puste"), name))
         }
     }
 
     if c.Has("apps") {
         for exe, prof in c["apps"]
             if !HasValue(order, prof)
-                errs.Push("[apps] " exe " points to unknown profile '" prof "'")
+                errs.Push(Format(Tr("[apps] {1} points to unknown profile '{2}'", "[apps] {1} wskazuje nieznany profil „{2}”"), exe, prof))
     }
     return errs
 }
@@ -427,8 +447,8 @@ Lookup(profile, btn, mode, exe) {
 }
 
 PrettyKeys(s) {
-    names := Map("Media_Prev", "Prev", "Media_Play_Pause", "Play / Pause", "Media_Next", "Next",
-                 "Volume_Down", "Vol −", "Volume_Up", "Vol +", "Volume_Mute", "Mute",
+    names := Map("Media_Prev", Tr("Prev", "Wstecz"), "Media_Play_Pause", Tr("Play / Pause", "Graj / pauza"), "Media_Next", Tr("Next", "Dalej"),
+                 "Volume_Down", Tr("Vol −", "Ciszej"), "Volume_Up", Tr("Vol +", "Głośniej"), "Volume_Mute", Tr("Mute", "Wycisz"),
                  "Left", "←", "Right", "→", "Up", "↑", "Down", "↓", "PgUp", "PgUp", "PgDn", "PgDn")
     mods := ""
     i := 1
@@ -456,15 +476,15 @@ AutoLabel(action) {
     if (action = "" || action = "-")
         return ""
     if (action = "@cycle-mode")
-        return "Mode"
+        return Tr("Mode", "Tryb")
     if (action = "@next-profile")
-        return "Next profile"
+        return Tr("Next profile", "Nast. profil")
     if (action = "@cmd-send")
-        return "Send cmd"
+        return Tr("Send cmd", "Wyślij")
     if (action = "@cmd-next" || action = "@cmd-prev")
-        return "Cmd"
+        return Tr("Cmd", "Polecenie")
     if (SubStr(action, 1, 4) = "seq:")
-        return "Sequence"
+        return Tr("Sequence", "Sekwencja")
     if (SubStr(action, 1, 5) = "text:")
         return SubStr(action, 6)
     if (SubStr(action, 1, 4) = "run:") {
@@ -1486,9 +1506,9 @@ HudRender() {
     ; row under the pad: volume bar (or a hint) on the left, knob direction labels on the right
     rowY := yb + 78 * s
     if hasVol {
-        GText(muted_ ? "MUTED" : "Volume " vol "%", M + 22 * s, rowY, 200 * s, 16 * s, 10.5 * s, Col(0xFF, muted_ ? muted : ink), 1, 0, 1)
+        GText(muted_ ? Tr("MUTED", "WYCISZONE") : Format(Tr("Volume {1}%", "Głośność {1}%"), vol), M + 22 * s, rowY, 200 * s, 16 * s, 10.5 * s, Col(0xFF, muted_ ? muted : ink), 1, 0, 1)
     } else {
-        GText(Shifted ? "release = next profile · or press a key" : "hold the knob: layer / next profile", M + 22 * s, rowY, 250 * s, 16 * s, 10.5 * s, Col(0xB0, muted), 0, 0, 1)
+        GText(Shifted ? Tr("release = next profile · or press a key", "puść = następny profil · lub klawisz") : Tr("hold the knob: layer / next profile", "przytrzymaj: warstwa / nast. profil"), M + 22 * s, rowY, 250 * s, 16 * s, 10.5 * s, Col(0xB0, muted), 0, 0, 1)
     }
     hits.Push([M + 282 * s, rowY - 3 * s, M + 362 * s, rowY + 19 * s, "L"])
     hits.Push([M + 376 * s, rowY - 3 * s, M + 456 * s, rowY + 19 * s, "R"])
@@ -1550,7 +1570,7 @@ HudRender() {
     ; connection status of the pad, bottom left
     sc := (PadPresent = 1) ? 0x3FB950 : (PadPresent = 0 ? 0xF85149 : muted)
     FillCircle(Col(0xFF, sc), M + 24 * s, py, 3.5 * s)
-    GText(PadPresent = 1 ? "Pad" : (PadPresent = 0 ? "Pad not found" : "Pad ?"), M + 32 * s, py - 8 * s, 120 * s, 16 * s, 10.5 * s, Col(0xD0, PadPresent = 0 ? sc : muted), 0, 0, 1)
+    GText(PadPresent = 1 ? "Pad" : (PadPresent = 0 ? Tr("Pad not found", "Brak pada") : "Pad ?"), M + 32 * s, py - 8 * s, 120 * s, 16 * s, 10.5 * s, Col(0xD0, PadPresent = 0 ? sc : muted), 0, 0, 1)
     et := A_TickCount - ExpandT
     if (!perm && et < 560) {            ; content arrives in three beats after the panel has grown
         for band in [[0, 56 * s, 0], [56 * s, 94 * s, 90], [150 * s, Hf - 150 * s, 180]] {
@@ -1792,7 +1812,7 @@ ShowWelcome(*) {
         return
     }
     WGstep := 1
-    WG := Gui("+AlwaysOnTop", "MacroPad profiles")
+    WG := Gui("+AlwaysOnTop", Tr("MacroPad profiles", "Profile MacroPad"))
     WG.BackColor := "11151B"
     WG.MarginX := 28
     WG.MarginY := 22
@@ -1803,8 +1823,8 @@ ShowWelcome(*) {
     WGtitle := WG.Add("Text", "xm w480 y+14", "")
     WG.SetFont("s10 cB8C0CC", UIFont())
     WGtext := WG.Add("Text", "xm w480 h66 y+4", "")
-    WGback := WG.Add("Button", "xm w100 y+16", "Back")
-    WGnext := WG.Add("Button", "x+10 w120 Default", "Next")
+    WGback := WG.Add("Button", "xm w100 y+16", Tr("Back", "Wstecz"))
+    WGnext := WG.Add("Button", "x+10 w120 Default", Tr("Next", "Dalej"))
     WGback.OnEvent("Click", WelcomeGo.Bind(-1))
     WGnext.OnEvent("Click", WelcomeGo.Bind(1))
     WG.OnEvent("Close", WelcomeClose)
@@ -1816,11 +1836,11 @@ ShowWelcome(*) {
 }
 
 WelcomeSteps() => [
-    ["The three keys", "K1, K2 and K3 do whatever the active profile says. The label shows what, and the icon follows the state: play / pause, muted, volume.", ["K1", "K2", "K3"]],
-    ["Turn the knob", "Left and right are the second pair of actions: volume, zoom, scroll. In the Media profile the ring around the knob is the volume.", ["L", "R", "C"]],
-    ["Press the knob", "A short press runs the knob's own action, for example mute. Profiles with modes use it to change the mode.", ["C"]],
-    ["Hold the knob", "Hold it for a moment: a ring fills and the Shift layer opens. Press a key meanwhile for a second action. Let go without pressing anything and the next profile is selected.", ["C"]],
-    ["Click, drag, dock", "Everything on the HUD is clickable, dots included. Drag it by an empty spot, right click puts it back. When idle it shrinks into a pill at the screen edge.", ["DOTS"]]
+    [Tr("The three keys", "Trzy klawisze"), Tr("K1, K2 and K3 do whatever the active profile says. The label shows what, and the icon follows the state: play / pause, muted, volume.", "K1, K2 i K3 robią to, co ustala aktywny profil. Podpis mówi co, a ikona pokazuje stan: odtwarzanie, wyciszenie, głośność."), ["K1", "K2", "K3"]],
+    [Tr("Turn the knob", "Obróć pokrętło"), Tr("Left and right are the second pair of actions: volume, zoom, scroll. In the Media profile the ring around the knob is the volume.", "Obrót w lewo i w prawo to druga para akcji: głośność, powiększenie, przewijanie. W profilu Media pierścień wokół pokrętła pokazuje głośność."), ["L", "R", "C"]],
+    [Tr("Press the knob", "Naciśnij pokrętło"), Tr("A short press runs the knob's own action, for example mute. Profiles with modes use it to change the mode.", "Krótkie naciśnięcie uruchamia akcję pokrętła, na przykład wyciszenie. W profilach z trybami zmienia tryb."), ["C"]],
+    [Tr("Hold the knob", "Przytrzymaj pokrętło"), Tr("Hold it for a moment: a ring fills and the Shift layer opens. Press a key meanwhile for a second action. Let go without pressing anything and the next profile is selected.", "Przytrzymaj chwilę: pierścień się wypełni i otworzy się warstwa Shift. Klawisz naciśnięty w tym czasie robi drugą akcję. Samo puszczenie wybiera następny profil."), ["C"]],
+    [Tr("Click, drag, dock", "Klikaj, przeciągaj, odkładaj"), Tr("Everything on the HUD is clickable, dots included. Drag it by an empty spot, right click puts it back. When idle it shrinks into a pill at the screen edge.", "Na panelu wszystko da się kliknąć, kropki też. Przeciągnij go za puste miejsce, a prawy przycisk odłoży go z powrotem. Nieużywany zwija się przy krawędzi ekranu."), ["DOTS"]]
 ]
 
 WelcomeGo(delta, *) {
@@ -1836,11 +1856,11 @@ WelcomeGo(delta, *) {
 
 WelcomeShow() {
     st := WelcomeSteps()[WGstep]
-    WGcount.Value := "STEP " WGstep " OF " WelcomeSteps().Length
+    WGcount.Value := Format(Tr("STEP {1} OF {2}", "KROK {1} Z {2}"), WGstep, WelcomeSteps().Length)
     WGtitle.Value := st[1]
     WGtext.Value := st[2]
     WGback.Enabled := (WGstep > 1)
-    WGnext.Text := (WGstep = WelcomeSteps().Length) ? "Got it" : "Next"
+    WGnext.Text := (WGstep = WelcomeSteps().Length) ? Tr("Got it", "Gotowe") : Tr("Next", "Dalej")
     f := WelcomeImage(st[3])
     if (f != "")
         WGpic.Value := "*w" Round(480 * A_ScreenDPI / 96) " *h-1 " f
@@ -2149,19 +2169,19 @@ UpdateTray() {
     for n in ProfileOrder
         A_TrayMenu.Uncheck(n)
     A_TrayMenu.Check(Profile)
-    SetCheck(A_TrayMenu, "Auto-switch by app", AutoSwitch)
-    SetCheck(A_TrayMenu, "Start with Windows", IsAutostart())
-    SetCheck(ToolsMenu, "Button preview (debug)", Debug)
-    SetCheck(HudMenu, "Auto-hide", HudMode = "auto")
-    SetCheck(HudMenu, "Always visible", HudMode = "pinned")
-    SetCheck(HudMenu, "Off", HudMode = "off")
+    SetCheck(A_TrayMenu, Tr("Auto-switch by app", "Zmieniaj profil razem z programem"), AutoSwitch)
+    SetCheck(A_TrayMenu, Tr("Start with Windows", "Uruchamiaj z Windows"), IsAutostart())
+    SetCheck(ToolsMenu, Tr("Button preview (debug)", "Podgląd przycisków (diagnostyka)"), Debug)
+    SetCheck(HudMenu, Tr("Auto-hide", "Znika sam"), HudMode = "auto")
+    SetCheck(HudMenu, Tr("Always visible", "Zawsze widoczny"), HudMode = "pinned")
+    SetCheck(HudMenu, Tr("Off", "Wyłączony"), HudMode = "off")
     for t in ["dark", "light", "glass", "compact"]
-        SetCheck(ThemeMenu, t, Theme = t)
+        SetCheck(ThemeMenu, NameOf(t), Theme = t)
     for a in ["profile", "app", "wallpaper"]
-        SetCheck(AccentMenu, a, AccentSource = a)
+        SetCheck(AccentMenu, NameOf(a), AccentSource = a)
     for sz in [70, 85, 100]
         SetCheck(SizeMenu, sz "%", HudSize = sz)
-    A_IconTip := "MacroPad: " Profile (PadPresent = 0 ? " (pad not found)" : "")
+    A_IconTip := "MacroPad: " Profile (PadPresent = 0 ? Tr(" (pad not found)", " (brak pada)") : "")
     TrayIcon()
 }
 
@@ -2171,48 +2191,54 @@ BuildTray() {
     for n in ProfileOrder
         A_TrayMenu.Add(n, ((name, *) => SetProfile(name)).Bind(n))
     A_TrayMenu.Add()
-    A_TrayMenu.Add("Auto-switch by app", ToggleAuto)
-    A_TrayMenu.Add("Start with Windows", ToggleAutostart)
-    A_TrayMenu.Add("Settings…", ShowSettings)
+    A_TrayMenu.Add(Tr("Auto-switch by app", "Zmieniaj profil razem z programem"), ToggleAuto)
+    A_TrayMenu.Add(Tr("Start with Windows", "Uruchamiaj z Windows"), ToggleAutostart)
+    A_TrayMenu.Add(Tr("Settings…", "Ustawienia…"), ShowSettings)
     A_TrayMenu.Add()
+    LangMenu := Menu()
+    for l, label in Map("auto", Tr("Same as Windows", "Jak w Windows"), "en", "English", "pl", "Polski") {
+        LangMenu.Add(label, ((code, *) => SetLanguage(code)).Bind(l))
+        SetCheck(LangMenu, label, l = StrLower(Setting("Language", "auto")))
+    }
     ; Look: everything about how the HUD appears
     LookMenu := Menu()
     HudMenu := Menu()
-    HudMenu.Add("Auto-hide", (*) => SetHudMode("auto"))
-    HudMenu.Add("Always visible", (*) => SetHudMode("pinned"))
-    HudMenu.Add("Off", (*) => SetHudMode("off"))
-    LookMenu.Add("Visibility", HudMenu)
+    HudMenu.Add(Tr("Auto-hide", "Znika sam"), (*) => SetHudMode("auto"))
+    HudMenu.Add(Tr("Always visible", "Zawsze widoczny"), (*) => SetHudMode("pinned"))
+    HudMenu.Add(Tr("Off", "Wyłączony"), (*) => SetHudMode("off"))
+    LookMenu.Add(Tr("Visibility", "Widoczność"), HudMenu)
     ThemeMenu := Menu()
     for t in ["dark", "light", "glass", "compact"]
-        ThemeMenu.Add(t, ((name, *) => SetTheme(name)).Bind(t))
-    LookMenu.Add("Theme", ThemeMenu)
+        ThemeMenu.Add(NameOf(t), ((name, *) => SetTheme(name)).Bind(t))
+    LookMenu.Add(Tr("Theme", "Motyw"), ThemeMenu)
     SizeMenu := Menu()
     for sz in [70, 85, 100]
         SizeMenu.Add(sz "%", ((p, *) => SetHudSize(p)).Bind(sz))
-    LookMenu.Add("Size", SizeMenu)
+    LookMenu.Add(Tr("Size", "Rozmiar"), SizeMenu)
     AccentMenu := Menu()
     for a in ["profile", "app", "wallpaper"]
-        AccentMenu.Add(a, ((name, *) => SetAccentSource(name)).Bind(a))
-    LookMenu.Add("Accent colour from", AccentMenu)
+        AccentMenu.Add(NameOf(a), ((name, *) => SetAccentSource(name)).Bind(a))
+    LookMenu.Add(Tr("Accent colour from", "Kolor akcentu z"), AccentMenu)
+    LookMenu.Add("Language · Język", LangMenu)
     LookMenu.Add()
-    LookMenu.Add("Reset position", (*) => (HudResetPos()))
-    A_TrayMenu.Add("Look", LookMenu)
+    LookMenu.Add(Tr("Reset position", "Przywróć położenie"), (*) => (HudResetPos()))
+    A_TrayMenu.Add(Tr("Look", "Wygląd"), LookMenu)
     ; Tools: profiles, pad and diagnostics
     ToolsMenu := Menu()
-    ToolsMenu.Add("Export current profile…", ExportProfile)
-    ToolsMenu.Add("Import profile…", ImportProfile)
+    ToolsMenu.Add(Tr("Export current profile…", "Eksportuj bieżący profil…"), ExportProfile)
+    ToolsMenu.Add(Tr("Import profile…", "Importuj profil…"), ImportProfile)
     ToolsMenu.Add()
-    ToolsMenu.Add("Flash pad…", FlashPad)
-    ToolsMenu.Add("Diagnostic report…", ShowReport)
-    ToolsMenu.Add("Button preview (debug)", ToggleDebug)
+    ToolsMenu.Add(Tr("Flash pad…", "Zaprogramuj pad…"), FlashPad)
+    ToolsMenu.Add(Tr("Diagnostic report…", "Raport diagnostyczny…"), ShowReport)
+    ToolsMenu.Add(Tr("Button preview (debug)", "Podgląd przycisków (diagnostyka)"), ToggleDebug)
     ToolsMenu.Add()
-    ToolsMenu.Add("Edit profiles.ini", (*) => Run('notepad.exe "' ConfigPath '"'))
-    ToolsMenu.Add("Check for updates", CheckUpdate)
-    A_TrayMenu.Add("Tools", ToolsMenu)
-    A_TrayMenu.Add("How it works…", ShowWelcome)
+    ToolsMenu.Add(Tr("Edit profiles.ini", "Edytuj profiles.ini"), (*) => Run('notepad.exe "' ConfigPath '"'))
+    ToolsMenu.Add(Tr("Check for updates", "Sprawdź aktualizacje"), CheckUpdate)
+    A_TrayMenu.Add(Tr("Tools", "Narzędzia"), ToolsMenu)
+    A_TrayMenu.Add(Tr("How it works…", "Jak to działa…"), ShowWelcome)
     A_TrayMenu.Add()
-    A_TrayMenu.Add("Reload", (*) => Reload())
-    A_TrayMenu.Add("Exit", (*) => ExitApp())
+    A_TrayMenu.Add(Tr("Reload", "Uruchom ponownie"), (*) => Reload())
+    A_TrayMenu.Add(Tr("Exit", "Zakończ"), (*) => ExitApp())
 }
 ; stdout for the command line modes (a GUI exe has none unless redirected: do not raise an error then)
 CliOut(s) {
@@ -2235,14 +2261,37 @@ SetAutostart(on) {
         } else if FileExist(lnk)
             FileDelete(lnk)
     } catch as e {
-        MsgBox("Could not change the Startup shortcut:`n" e.Message, "MacroPad", 0x10)
+        MsgBox(Format(Tr("Could not change the Startup shortcut:`n{1}", "Nie udało się zmienić skrótu w Autostarcie:`n{1}"), e.Message), "MacroPad", 0x10)
     }
 }
 
 ToggleAutostart(*) {
     SetAutostart(!IsAutostart())
     UpdateTray()
-    Toast(IsAutostart() ? "MacroPad will start with Windows" : "MacroPad will not start with Windows")
+    Toast(IsAutostart() ? Tr("MacroPad will start with Windows", "MacroPad będzie uruchamiać się z Windows") : Tr("MacroPad will not start with Windows", "MacroPad nie będzie uruchamiać się z Windows"))
+}
+
+; names of the themes and accent sources as shown on the screen (profiles.ini keeps the English words)
+NameOf(v) {
+    names := Map("dark", Tr("dark", "ciemny"), "light", Tr("light", "jasny"), "glass", Tr("glass", "szkło"), "compact", Tr("compact", "zwarty"),
+                 "profile", Tr("profile", "profilu"), "app", Tr("app", "programu"), "wallpaper", Tr("wallpaper", "tapety"))
+    return names.Has(v) ? names[v] : v
+}
+
+NamesOf(list) {
+    out := []
+    for v in list
+        out.Push(NameOf(v))
+    return out
+}
+
+SetLanguage(code) {
+    lines := ReadLines()
+    IniSetLines(lines, "settings", "Language", code)
+    if CommitLines(lines) {
+        SaveState()
+        Reload()
+    }
 }
 
 SetTheme(t) {
@@ -2565,25 +2614,25 @@ FlashPad(*) {
     tool := FindTool()
     cfg := A_ScriptDir "\ch57x-config.yaml"
     if (tool = "" || !FileExist(cfg)) {
-        MsgBox("ch57x-keyboard-tool.exe or ch57x-config.yaml was not found next to the program.`nRun scripts\install.ps1 once.", "MacroPad", 0x10)
+        MsgBox(Tr("ch57x-keyboard-tool.exe or ch57x-config.yaml was not found next to the program.`nRun scripts\install.ps1 once.", "Obok programu nie ma ch57x-keyboard-tool.exe albo ch57x-config.yaml.`nUruchom raz scripts\install.ps1."), "MacroPad", 0x10)
         return
     }
-    if (MsgBox("Write the key map (F13-F18) to the pad now?`nKeep the pad plugged in. This takes up to 25 s.", "MacroPad", 0x24) != "Yes")
+    if (MsgBox(Tr("Write the key map (F13-F18) to the pad now?`nKeep the pad plugged in. This takes up to 25 s.", "Zapisać teraz mapę klawiszy (F13-F18) w padzie?`nNie odłączaj pada. To trwa do 25 s."), "MacroPad", 0x24) != "Yes")
         return
     log := A_Temp "\macropad-flash.log"
     try FileDelete(log)
-    Toast("Flashing the pad…")
+    Toast(Tr("Flashing the pad…", "Programuję pad…"))
     Run(A_ComSpec ' /c ""' tool '" upload < "' cfg '" > "' log '" 2>&1"', A_ScriptDir, "Hide", &pid)
     t0 := A_TickCount
     while (ProcessExist(pid) && A_TickCount - t0 < 25000)
         Sleep(200)
     if ProcessExist(pid) {
         RunWait(A_ComSpec " /c taskkill /F /T /PID " pid, , "Hide")
-        MsgBox("The flash timed out after 25 s (the USB driver can hang).`nUnplug and replug the pad, then try again.", "MacroPad", 0x30)
+        MsgBox(Tr("The flash timed out after 25 s (the USB driver can hang).`nUnplug and replug the pad, then try again.", "Programowanie nie skończyło się w 25 s (sterownik USB może się zawiesić).`nOdłącz pad, podłącz go i spróbuj ponownie."), "MacroPad", 0x30)
         return
     }
     out := FileExist(log) ? Trim(FileRead(log)) : ""
-    MsgBox(out = "" ? "Done." : out, "Flash result", 0x40)
+    MsgBox(out = "" ? Tr("Done.", "Gotowe.") : out, Tr("Flash result", "Wynik programowania"), 0x40)
 }
 
 ; ---------- diagnostic report ----------
@@ -2605,14 +2654,14 @@ ShowReport(*) {
     global RG
     if IsObject(RG)
         RG.Destroy()
-    RG := Gui("+AlwaysOnTop", "MacroPad diagnostic report")
+    RG := Gui("+AlwaysOnTop", Tr("MacroPad diagnostic report", "Raport diagnostyczny MacroPad"))
     RG.SetFont("s9", "Consolas")
     ed := RG.AddEdit("w640 r20 ReadOnly -Wrap +HScroll", BuildReport())
     RG.SetFont("s10", "Segoe UI")
-    RG.AddText("xm w640 cGray", "Review it first: it lists the apps in the foreground when you pressed keys.")
-    bCopy := RG.AddButton("xm", "Copy")
-    bIssue := RG.AddButton("x+8", "Open GitHub issues")
-    bCopy.OnEvent("Click", (*) => (A_Clipboard := ed.Value, Toast("Report copied")))
+    RG.AddText("xm w640 cGray", Tr("Review it first: it lists the apps in the foreground when you pressed keys.", "Najpierw go przejrzyj: są w nim programy, które były na wierzchu, gdy naciskano klawisze."))
+    bCopy := RG.AddButton("xm", Tr("Copy", "Kopiuj"))
+    bIssue := RG.AddButton("x+8", Tr("Open GitHub issues", "Otwórz zgłoszenia na GitHubie"))
+    bCopy.OnEvent("Click", (*) => (A_Clipboard := ed.Value, Toast(Tr("Report copied", "Raport skopiowany"))))
     bIssue.OnEvent("Click", (*) => Run("https://github.com/pi0trdotsys/macropad-profiles/issues/new"))
     RG.Show()
 }
@@ -2729,7 +2778,7 @@ CommitLines(lines) {
         text .= rawLine "`n"
     errs := Validate(ParseIni(text))
     if (errs.Length > 0) {
-        MsgBox("Not saved:`n`n- " errs[1], "MacroPad", 0x10)
+        MsgBox(Format(Tr("Not saved:`n`n- {1}", "Nie zapisano:`n`n- {1}"), errs[1]), "MacroPad", 0x10)
         return false
     }
     try FileDelete(ConfigPath)
@@ -2740,12 +2789,15 @@ CommitLines(lines) {
 }
 
 ; ---------- settings window ----------
+BaseLayer() => Tr("(base)", "(zwykła)")
+AnyApp() => Tr("(any app)", "(dowolny)")
+
 SettingsKey(btn) {
     k := btn
-    if (SGl.Text != "(base)" && SGl.Text != "")
+    if (SGl.Text != BaseLayer() && SGl.Text != "")
         k .= "." SGl.Text
     app := Trim(SGapp.Text)
-    if (app != "" && app != "(any app)")
+    if (app != "" && app != AnyApp())
         k .= "@" app
     return k
 }
@@ -2764,7 +2816,7 @@ SettingsPreview() {
     oldIdx := ModeIdx.Has(prof) ? ModeIdx[prof] : 1
     Profile := prof
     Shifted := (layer = "Shift")
-    PreviewExe := (app = "(any app)") ? "" : app
+    PreviewExe := (app = AnyApp()) ? "" : app
     for i, m in ModeList(prof)
         if (m = layer)
             ModeIdx[prof] := i
@@ -2795,7 +2847,7 @@ ShowSettings(*) {
         SG.Show()
         return
     }
-    SG := Gui("+AlwaysOnTop", "MacroPad settings")
+    SG := Gui("+AlwaysOnTop", Tr("MacroPad settings", "Ustawienia MacroPad"))
     SG.BackColor := "11151B"
     SG.MarginX := 0
     SG.MarginY := 0
@@ -2804,7 +2856,7 @@ ShowSettings(*) {
     SG.SetFont("s10 cE6EDF3", UIFont())
     ; sidebar
     SGnav := []
-    for i, nm in ["Buttons", "Look", "Advanced"] {
+    for i, nm in [Tr("Buttons", "Przyciski"), Tr("Look", "Wygląd"), Tr("Advanced", "Więcej")] {
         c := SG.AddText("x12 y" (74 + (i - 1) * 42) " w152 h34 +0x200 Background11151B", "   " nm)
         c.OnEvent("Click", SettingsNav.Bind(i))
         SGnav.Push(c)
@@ -2813,61 +2865,61 @@ ShowSettings(*) {
     ; the live preview is always on top of every page
     SGpic := SG.AddPicture("x200 y20 w460 h260", "")
     SG.SetFont("s9 c8B949E", UIFont())
-    SG.AddText("x200 y286 w460 BackgroundTrans", "Live preview. It follows everything you change here.")
+    SG.AddText("x200 y286 w460 BackgroundTrans", Tr("Live preview. It follows everything you change here.", "Podgląd na żywo. Pokazuje każdą zmianę, którą tu robisz."))
     SG.SetFont("s10 cE6EDF3", UIFont())
 
     ; page 1: the button editor
     n0 := CtlCount()
-    SG.AddText("x200 y324 BackgroundTrans", "Profile")
+    SG.AddText("x200 y324 BackgroundTrans", Tr("Profile", "Profil"))
     SGp := SG.AddDropDownList("x+8 w140", ProfileOrder)
-    SG.AddText("x+16 BackgroundTrans", "Layer")
-    SGl := SG.AddDropDownList("x+8 w120")
-    SG.AddText("x+16 BackgroundTrans", "App")
-    apps := ["(any app)"]
+    SG.AddText("x+16 BackgroundTrans", Tr("Layer", "Warstwa"))
+    SGl := SG.AddDropDownList("x+8 w" (Lang = "pl" ? 100 : 120))
+    SG.AddText("x+16 BackgroundTrans", Tr("App", "Program"))
+    apps := [AnyApp()]
     if Cfg.Has("apps")
         for exe, p in Cfg["apps"]
             apps.Push(exe)
-    SGapp := SG.AddComboBox("x+8 w130 Choose1", apps)
-    SG.AddText("x+16 BackgroundTrans", "Accent")
+    SGapp := SG.AddComboBox("x+8 w" (Lang = "pl" ? 106 : 130) " Choose1", apps)
+    SG.AddText("x+16 BackgroundTrans", Tr("Accent", "Akcent"))
     SGacc := SG.AddEdit("x+8 w76")
-    bAcc := SG.AddButton("x+6", "Set")
-    SGlv := SG.AddListView("x200 y362 w700 r6 -Multi Background1B2028 cE6EDF3", ["Button", "Action", "Label"])
-    SG.AddText("x200 y+12 BackgroundTrans", "Action")
+    bAcc := SG.AddButton("x+6", Tr("Set", "Ustaw"))
+    SGlv := SG.AddListView("x200 y362 w700 r6 -Multi Background1B2028 cE6EDF3", [Tr("Button", "Przycisk"), Tr("Action", "Akcja"), Tr("Label", "Podpis")])
+    SG.AddText("x200 y+12 BackgroundTrans", Tr("Action", "Akcja"))
     SGact := SG.AddEdit("x+8 w330")
-    SG.AddText("x+12 BackgroundTrans", "Label")
+    SG.AddText("x+12 BackgroundTrans", Tr("Label", "Podpis"))
     SGlbl := SG.AddEdit("x+8 w120")
-    bApply := SG.AddButton("x200 y+12 Default", "Apply")
-    bClear := SG.AddButton("x+8", "Clear")
+    bApply := SG.AddButton("x200 y+12 Default", Tr("Apply", "Zapisz"))
+    bClear := SG.AddButton("x+8", Tr("Clear", "Wyczyść"))
     SG.SetFont("s9 c8B949E", UIFont())
-    SG.AddText("x+16 yp+6 w420 BackgroundTrans", "Exact keys only. Per-app overrides: edit profiles.ini (tray, Tools).")
+    SG.AddText("x+16 yp+6 w420 BackgroundTrans", Tr("Exact keys only. Per-app overrides: edit profiles.ini (tray, Tools).", "Tylko dokładne klucze. Wyjątki dla programów: plik profiles.ini (menu, Narzędzia)."))
     SG.SetFont("s10 cE6EDF3", UIFont())
     n1 := CtlCount()
 
     ; page 2: look
-    SG.AddText("x200 y330 w120 BackgroundTrans", "Theme")
-    SGth := SG.AddDropDownList("x330 y326 w180", ["dark", "light", "glass", "compact"])
-    SG.AddText("x200 y372 w120 BackgroundTrans", "Size")
+    SG.AddText("x200 y330 w120 BackgroundTrans", Tr("Theme", "Motyw"))
+    SGth := SG.AddDropDownList("x330 y326 w180", NamesOf(ThemeIds))
+    SG.AddText("x200 y372 w120 BackgroundTrans", Tr("Size", "Rozmiar"))
     SGsz := SG.AddDropDownList("x330 y368 w180", ["70%", "85%", "100%"])
-    SG.AddText("x200 y414 w120 BackgroundTrans", "Visibility")
-    SGvis := SG.AddDropDownList("x330 y410 w180", ["Auto-hide", "Always visible", "Off"])
-    SG.AddText("x200 y456 w120 BackgroundTrans", "Accent from")
-    SGas := SG.AddDropDownList("x330 y452 w180", ["profile", "app", "wallpaper"])
-    SGth.Text := Theme
+    SG.AddText("x200 y414 w120 BackgroundTrans", Tr("Visibility", "Widoczność"))
+    SGvis := SG.AddDropDownList("x330 y410 w180", [Tr("Auto-hide", "Znika sam"), Tr("Always visible", "Zawsze widoczny"), Tr("Off", "Wyłączony")])
+    SG.AddText("x200 y456 w120 BackgroundTrans", Tr("Accent from", "Akcent z"))
+    SGas := SG.AddDropDownList("x330 y452 w180", NamesOf(AccentIds))
+    try SGth.Choose(NameOf(Theme))
     try SGsz.Choose(HudSize "%")
     SGvis.Choose(HudMode = "pinned" ? 2 : (HudMode = "off" ? 3 : 1))
-    try SGas.Choose(AccentSource)
+    try SGas.Choose(NameOf(AccentSource))
     for c in [SGth, SGsz, SGvis, SGas]
         c.OnEvent("Change", SettingsLook)
     n2 := CtlCount()
 
     ; page 3: advanced
-    SGcol := SG.AddCheckbox("x200 y328 w500 Checked" HudCollapse, "Shrink the pinned HUD into a pill when idle")
-    SGart := SG.AddCheckbox("x200 y364 w500 Checked" AlbumArt, "Take the accent colour from the album cover (Media profile)")
-    SGsnd := SG.AddCheckbox("x200 y400 w500 Checked" SoundOn, "Beep on profile change and long press")
-    SGfs := SG.AddCheckbox("x200 y436 w500 Checked" HudFullscreen, "Show the HUD over full-screen apps")
-    SGauto := SG.AddCheckbox("x200 y472 w500 Checked" IsAutostart(), "Start MacroPad with Windows")
+    SGcol := SG.AddCheckbox("x200 y328 w500 Checked" HudCollapse, Tr("Shrink the pinned HUD into a pill when idle", "Zwijaj przypięty panel, gdy go nie używasz"))
+    SGart := SG.AddCheckbox("x200 y364 w500 Checked" AlbumArt, Tr("Take the accent colour from the album cover (Media profile)", "Bierz kolor akcentu z okładki albumu (profil Media)"))
+    SGsnd := SG.AddCheckbox("x200 y400 w500 Checked" SoundOn, Tr("Beep on profile change and long press", "Sygnał przy zmianie profilu i długim naciśnięciu"))
+    SGfs := SG.AddCheckbox("x200 y436 w500 Checked" HudFullscreen, Tr("Show the HUD over full-screen apps", "Pokazuj panel nad programami na pełnym ekranie"))
+    SGauto := SG.AddCheckbox("x200 y472 w500 Checked" IsAutostart(), Tr("Start MacroPad with Windows", "Uruchamiaj MacroPad razem z Windows"))
     SGauto.OnEvent("Click", (c, *) => (SetAutostart(c.Value), UpdateTray()))
-    bIni := SG.AddButton("x200 y522 w160", "Edit profiles.ini")
+    bIni := SG.AddButton("x200 y522 w160", Tr("Edit profiles.ini", "Edytuj profiles.ini"))
     bIni.OnEvent("Click", (*) => Run('notepad.exe "' ConfigPath '"'))
     for pr in [[SGcol, "HudCollapse"], [SGart, "AlbumArt"], [SGsnd, "Sound"], [SGfs, "HudInFullscreen"]]
         pr[1].OnEvent("Click", SettingsToggle.Bind(pr[2]))
@@ -2936,13 +2988,13 @@ SettingsNav(page, *) {
 
 SettingsLook(ctrl, *) {
     if (ctrl = SGth)
-        SetTheme(SGth.Text)
+        SetTheme(ThemeIds[SGth.Value])
     else if (ctrl = SGsz)
         SetHudSize(Integer(StrReplace(SGsz.Text, "%")))
     else if (ctrl = SGvis)
         SetHudMode(SGvis.Value = 2 ? "pinned" : (SGvis.Value = 3 ? "off" : "auto"))
     else if (ctrl = SGas)
-        SetAccentSource(SGas.Text)
+        SetAccentSource(AccentIds[SGas.Value])
     SettingsPreview()
 }
 
@@ -2969,7 +3021,7 @@ SettingsClose(*) {
 
 SettingsFill(*) {
     prof := SGp.Text
-    layers := ["(base)"]
+    layers := [BaseLayer()]
     for m in ModeList(prof)
         layers.Push(m)
     layers.Push("Shift")
@@ -3010,7 +3062,7 @@ SettingsPick(ctrl, item, selected) {
 SettingsApply(*) {
     row := SGlv.GetNext()
     if !row {
-        MsgBox("Select a button in the list first.", "MacroPad", 0x40)
+        MsgBox(Tr("Select a button in the list first.", "Najpierw wybierz przycisk z listy."), "MacroPad", 0x40)
         return
     }
     btn := SGlv.GetText(row, 1)
@@ -3023,7 +3075,7 @@ SettingsApply(*) {
         IniSetLines(lines, SGp.Text, SettingsKey(btn), act (lbl != "" ? " | " lbl : ""))
     if CommitLines(lines) {
         SettingsRefresh()
-        Toast("Saved: " SGp.Text " " SettingsKey(btn))
+        Toast(Format(Tr("Saved: {1} {2}", "Zapisano: {1} {2}"), SGp.Text, SettingsKey(btn)))
     }
 }
 
@@ -3049,7 +3101,7 @@ ExportProfile(*) {
     lines := ReadLines()
     if !SectionRange(lines, Profile, &s, &e)
         return
-    f := FileSelect("S16", A_Desktop "\" StrReplace(Profile, " ", "-") ".macropad.ini", "Export profile '" Profile "'", "Profile (*.ini)")
+    f := FileSelect("S16", A_Desktop "\" StrReplace(Profile, " ", "-") ".macropad.ini", Format(Tr("Export profile '{1}'", "Eksportuj profil „{1}”"), Profile), Tr("Profile (*.ini)", "Profil (*.ini)"))
     if (f = "")
         return
     out := "; macropad-profiles: profile '" Profile "'`n; Import it from the tray menu.`n`n"
@@ -3057,11 +3109,11 @@ ExportProfile(*) {
         out .= lines[s + A_Index - 1] "`n"
     try FileDelete(f)
     FileAppend(out, f, "UTF-8-RAW")
-    Toast("Exported: " Profile)
+    Toast(Format(Tr("Exported: {1}", "Wyeksportowano: {1}"), Profile))
 }
 
 ImportProfile(*) {
-    f := FileSelect(3, A_Desktop, "Import profile", "Profile (*.ini)")
+    f := FileSelect(3, A_Desktop, Tr("Import profile", "Importuj profil"), Tr("Profile (*.ini)", "Profil (*.ini)"))
     if (f = "")
         return
     text := FileRead(f, "UTF-8")
@@ -3072,7 +3124,7 @@ ImportProfile(*) {
         if (n != "settings" && n != "apps")
             names.Push(n)
     if (names.Length = 0) {
-        MsgBox("No profile found in that file.", "MacroPad", 0x10)
+        MsgBox(Tr("No profile found in that file.", "W tym pliku nie ma żadnego profilu."), "MacroPad", 0x10)
         return
     }
     lines := ReadLines()
@@ -3080,7 +3132,7 @@ ImportProfile(*) {
     for n in names {
         SectionRange(src, n, &ss, &se)
         if SectionRange(lines, n, &s, &e) {
-            if (MsgBox("Profile '" n "' already exists. Replace it?", "MacroPad", 0x24) != "Yes")
+            if (MsgBox(Format(Tr("Profile '{1}' already exists. Replace it?", "Profil „{1}” już istnieje. Zastąpić go?"), n), "MacroPad", 0x24) != "Yes")
                 return
             Loop e - s + 1
                 lines.RemoveAt(s)
@@ -3123,17 +3175,17 @@ CheckUpdate(*) {
         if (req.Status != 200)
             throw Error("HTTP " req.Status)
         if !RegExMatch(req.ResponseText, '"tag_name"\s*:\s*"v?([^"]+)"', &m)
-            throw Error("no release found")
+            throw Error(Tr("no release found", "nie znaleziono wydania"))
         latest := m[1]
     } catch as e {
-        MsgBox("Could not check for updates:`n" e.Message, "MacroPad", 0x10)
+        MsgBox(Format(Tr("Could not check for updates:`n{1}", "Nie udało się sprawdzić aktualizacji:`n{1}"), e.Message), "MacroPad", 0x10)
         return
     }
     if (VerCmp(latest, Version) > 0) {
-        if (MsgBox("Version " latest " is available (you have " Version ").`nOpen the release page?", "MacroPad", 0x24) = "Yes")
+        if (MsgBox(Format(Tr("Version {1} is available (you have {2}).`nOpen the release page?", "Jest wersja {1} (masz {2}).`nOtworzyć stronę wydania?"), latest, Version), "MacroPad", 0x24) = "Yes")
             Run("https://github.com/pi0trdotsys/macropad-profiles/releases/latest")
     } else {
-        MsgBox("You are up to date (" Version ").", "MacroPad", 0x40)
+        MsgBox(Format(Tr("You are up to date ({1}).", "Masz najnowszą wersję ({1})."), Version), "MacroPad", 0x40)
     }
 }
 
@@ -3210,9 +3262,13 @@ WatchConfig() {
 ; ============================================================
 if !FileExist(ConfigPath) {
     DirCreate(DataDir)
-    FileInstall("profiles.ini", ConfigPath, 0)
+    if (Lang = "pl")                         ; the same profiles, only their names differ
+        FileInstall("profiles.ini", ConfigPath, 0)
+    else
+        FileInstall("profiles.en.ini", ConfigPath, 0)
 }
 Cfg := LoadConfig()
+Lang := PickLanguage(StrLower(Setting("Language", "auto")))
 errs := Validate(Cfg)
 if (errs.Length > 0) {
     msg := ""
@@ -3222,7 +3278,7 @@ if (errs.Length > 0) {
         FileAppend("CONFIG ERRORS:`n" msg, "**")
         ExitApp(1)
     }
-    MsgBox("Problems in profiles.ini:`n`n" msg, "MacroPad", 0x10)
+    MsgBox(Format(Tr("Problems in profiles.ini:`n`n{1}", "Błędy w profiles.ini:`n`n{1}"), msg), "MacroPad", 0x10)
     ExitApp(1)
 }
 

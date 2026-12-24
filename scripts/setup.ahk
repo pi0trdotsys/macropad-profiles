@@ -8,6 +8,8 @@
 ;  Built by scripts\build.ps1 together with macropad.exe, which it carries inside.
 ; ============================================================
 AppName  := "MacroPad"
+Lang     := (DllCall("GetUserDefaultUILanguage", "UShort") & 0x3FF) = 0x15 ? "pl" : "en"
+Tr(en, pl) => Lang = "pl" ? pl : en
 RegKey   := "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\MacroPad"
 DefDir   := EnvGet("LOCALAPPDATA") "\Programs\MacroPad"
 Silent   := false
@@ -38,11 +40,11 @@ StartupLnk() => A_Startup "\MacroPad.lnk"
 MenuLnk() => A_Programs "\MacroPad.lnk"
 
 if Uninst {
-    if (!Silent && MsgBox("Remove MacroPad from this computer?`n(Your profiles.ini stays unless you use /purge.)", AppName, 0x24) != "Yes")
+    if (!Silent && MsgBox(Tr("Remove MacroPad from this computer?`n(Your profiles.ini stays unless you use /purge.)", "Usunąć MacroPad z tego komputera?`n(Twój plik profiles.ini zostanie, chyba że użyjesz /purge.)"), AppName, 0x24) != "Yes")
         ExitApp()
     DoUninstall()
     if !Silent
-        MsgBox("MacroPad was removed.", AppName, 0x40)
+        MsgBox(Tr("MacroPad was removed.", "MacroPad został usunięty."), AppName, 0x40)
     ExitApp()
 }
 if Silent {
@@ -50,24 +52,24 @@ if Silent {
     ExitApp()
 }
 
-g := Gui("+AlwaysOnTop", "MacroPad setup")
+g := Gui("+AlwaysOnTop", Tr("MacroPad setup", "Instalator MacroPad"))
 g.BackColor := "11151B"
 g.SetFont("s16 cFFFFFF", "Segoe UI Semibold")
-g.AddText("w420", Installed != "" ? "Update MacroPad" : "Install MacroPad")
+g.AddText("w420", Installed != "" ? Tr("Update MacroPad", "Aktualizacja MacroPad") : Tr("Install MacroPad", "Instalacja MacroPad"))
 g.SetFont("s10 cB8C0CC", "Segoe UI")
-g.AddText("w420 y+4", "Profiles, layers and an on-screen HUD for the 3-key + knob pad. Installed for your user only, no admin rights.")
+g.AddText("w420 y+4", Tr("Profiles, layers and an on-screen HUD for the 3-key + knob pad. Installed for your user only, no admin rights.", "Profile, warstwy i panel na ekranie dla pada z 3 klawiszami i pokrętłem. Instalacja tylko dla Ciebie, bez praw administratora."))
 g.SetFont("s10 cE6EDF3", "Segoe UI")
-g.AddText("y+16", "Folder")
+g.AddText("y+16", Tr("Folder", "Folder"))
 eDir := g.AddEdit("w330 x+8 yp-3", InstDir)
-bBrowse := g.AddButton("x+6 yp-1 w70", "Browse")
-cStart := g.AddCheckbox("xm y+16 Checked", "Start with Windows")
-cMenu := g.AddCheckbox("xm y+8 Checked", "Add a Start menu shortcut")
-cRun := g.AddCheckbox("xm y+8 Checked", "Run MacroPad when finished")
-bOk := g.AddButton("xm y+22 w130 Default", Installed != "" ? "Update" : "Install")
-bUn := g.AddButton("x+8 w130", "Uninstall")
+bBrowse := g.AddButton("x+6 yp-1 w70", Tr("Browse", "Wybierz"))
+cStart := g.AddCheckbox("xm y+16 Checked", Tr("Start with Windows", "Uruchamiaj z Windows"))
+cMenu := g.AddCheckbox("xm y+8 Checked", Tr("Add a Start menu shortcut", "Dodaj skrót w menu Start"))
+cRun := g.AddCheckbox("xm y+8 Checked", Tr("Run MacroPad when finished", "Uruchom MacroPad po instalacji"))
+bOk := g.AddButton("xm y+22 w130 Default", Installed != "" ? Tr("Update", "Aktualizuj") : Tr("Install", "Zainstaluj"))
+bUn := g.AddButton("x+8 w130", Tr("Uninstall", "Odinstaluj"))
 bUn.Enabled := (Installed != "")
-bCancel := g.AddButton("x+8 w100", "Close")
-bBrowse.OnEvent("Click", (*) => (d := DirSelect("*" eDir.Value, 3, "Install folder"), d != "" ? eDir.Value := d "\MacroPad" : 0))
+bCancel := g.AddButton("x+8 w100", Tr("Close", "Zamknij"))
+bBrowse.OnEvent("Click", (*) => (d := DirSelect("*" eDir.Value, 3, Tr("Install folder", "Folder instalacji")), d != "" ? eDir.Value := d "\MacroPad" : 0))
 bOk.OnEvent("Click", Go)
 bUn.OnEvent("Click", (*) => (g.Destroy(), RunUninstallFromWindow()))
 bCancel.OnEvent("Click", (*) => ExitApp())
@@ -88,14 +90,14 @@ Go(*) {
     OptRun := cRun.Value
     g.Destroy()
     if DoInstall()
-        MsgBox("MacroPad is installed in`n" InstDir "`n`nIts icon is in the notification area (tray).", AppName, 0x40)
+        MsgBox(Format(Tr("MacroPad is installed in`n{1}`n`nIts icon is in the notification area (tray).", "MacroPad jest zainstalowany w`n{1}`n`nJego ikona jest w obszarze powiadomień."), InstDir), AppName, 0x40)
     ExitApp()
 }
 
 RunUninstallFromWindow() {
-    if (MsgBox("Remove MacroPad from this computer?`n(Your profiles.ini stays.)", AppName, 0x24) = "Yes") {
+    if (MsgBox(Tr("Remove MacroPad from this computer?`n(Your profiles.ini stays.)", "Usunąć MacroPad z tego komputera?`n(Twój plik profiles.ini zostanie.)"), AppName, 0x24) = "Yes") {
         DoUninstall()
-        MsgBox("MacroPad was removed.", AppName, 0x40)
+        MsgBox(Tr("MacroPad was removed.", "MacroPad został usunięty."), AppName, 0x40)
     }
     ExitApp()
 }
@@ -140,12 +142,15 @@ DoInstall() {
         StopRunning(InstDir)
         FileInstall("..\dist\macropad.exe", exe, 1)
         if !FileExist(InstDir "\profiles.ini")                  ; never overwrite the user's profiles
-            FileInstall("..\profiles.ini", InstDir "\profiles.ini", 0)
+            if (Lang = "pl")
+                FileInstall("..\profiles.ini", InstDir "\profiles.ini", 0)
+            else
+                FileInstall("..\profiles.en.ini", InstDir "\profiles.ini", 0)
         if A_IsCompiled
             FileCopy(A_ScriptFullPath, InstDir "\macropad-setup.exe", 1)
     } catch as e {
         if !Silent
-            MsgBox("Could not install:`n" e.Message, AppName, 0x10)
+            MsgBox(Format(Tr("Could not install:`n{1}", "Nie udało się zainstalować:`n{1}"), e.Message), AppName, 0x10)
         return false
     }
     if OptStart

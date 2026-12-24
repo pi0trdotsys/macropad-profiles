@@ -63,5 +63,6 @@ Remove-Item $setupSrc -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path $setupOut)) { throw 'Ahk2Exe failed for the installer.' }
 
 Copy-Item (Join-Path $root 'profiles.ini') $OutDir -Force
+Copy-Item (Join-Path $root 'profiles.en.ini') $OutDir -Force
 Copy-Item (Join-Path $root 'ch57x-config.yaml') $OutDir -Force
 Write-Host "Built $out ($([math]::Round((Get-Item $out).Length / 1KB)) KB) and $setupOut ($([math]::Round((Get-Item $setupOut).Length / 1KB)) KB)"

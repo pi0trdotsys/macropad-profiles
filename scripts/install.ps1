@@ -105,7 +105,12 @@ $ini = Join-Path $InstallDir 'profiles.ini'
 if ((Test-Path $ini) -and -not $Force) {
     Info 'profiles.ini exists, keeping yours (use -Force to overwrite).'
 } else {
-    Act 'install profiles.ini' { Get-RepoFile 'profiles.ini' $ini }
+    # the same profiles with Polish names on a Polish Windows and English names on any other
+    $defaults = if ((Get-UICulture).TwoLetterISOLanguageName -eq 'pl') { 'profiles.ini' } else { 'profiles.en.ini' }
+    Act 'install profiles.ini' {
+        try { Get-RepoFile $defaults $ini }
+        catch { Get-RepoFile 'profiles.ini' $ini }    # a release from before profiles.en.ini
+    }
 }
 Act 'install ch57x-config.yaml' { Get-RepoFile 'ch57x-config.yaml' (Join-Path $InstallDir 'ch57x-config.yaml') }
 
