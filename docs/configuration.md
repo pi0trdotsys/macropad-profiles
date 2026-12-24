@@ -10,7 +10,7 @@ The file lies next to the program. If you run `macropad.exe` on its own, it crea
 
 ```ini
 [settings]
-Order=Media, Edytor, Claude Code        ; order of the profiles
+Order=Media, Editing, Claude Code       ; order of the profiles
 LongPressMs=600                         ; how long to hold the knob, in milliseconds
 AutoSwitch=0                            ; 1 = follow the active app
 Hud=auto                                ; auto (fades out) | pinned (stays dimmed) | off
@@ -21,6 +21,7 @@ HudIdleOpacity=55                       ; percent, used by "pinned"
 HudInFullscreen=0                       ; 1 = show the panel over full-screen windows
 OverlayPos=bottom-right                 ; top-left | top-right | bottom-left | bottom-right
 AlbumArt=1                              ; 0 = no album cover
+Language=auto                           ; auto (like Windows) | en | pl
 Theme=dark                              ; dark | light | glass | compact
 AccentSource=profile                    ; profile | app (icon of the active app) | wallpaper
 Sound=0                                 ; 1 = quiet beep when the profile or mode changes
@@ -39,9 +40,9 @@ obs64.exe=OBS
 A profile is a section with its own name:
 
 ```ini
-[Edytor]
+[Editing]
 Accent=#a371f7                          ; colour of the profile
-Modes=Zoom, Pędzel
+Modes=Zoom, Brush
 C=@cycle-mode | Mode                    ; the text after "|" is shown on the panel
 K1=^c | Copy
 L.Zoom=^{WheelDown}                     ; only in the Zoom mode
@@ -96,7 +97,7 @@ A label such as `[mic] Mute` draws an icon above the text. You can use: `mic` `c
 Click the icon next to the clock with the right button:
 
 - **Profiles**, **Auto-switch by app**, **Start with Windows** and **Settings…**
-- **Look:** visibility, theme, size, accent colour and **Reset position**, which puts the panel back in its corner. A right click on the panel does the same.
+- **Look:** visibility, theme, size, accent colour, language and **Reset position**, which puts the panel back in its corner. A right click on the panel does the same.
 - **Tools:** export and import of a profile, **Flash pad…**, **Diagnostic report…**, **Button preview (debug)**, **Edit profiles.ini** and **Check for updates**
 - **How it works…**, **Reload** and **Exit**
 
@@ -106,6 +107,6 @@ The icon turns into a grey ring when the pad is unplugged.
 
 ```powershell
 .\macropad.exe --selftest                            # checks profiles.ini
-.\macropad.exe --resolve "Claude Code" K1 Komendy    # shows what a button does, here @cmd-send
+.\macropad.exe --resolve "Claude Code" K1 Commands    # shows what a button does, here @cmd-send
 .\macropad.exe --check-profile discord.ini           # checks a profile before you import it
 ```

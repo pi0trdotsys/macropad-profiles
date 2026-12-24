@@ -31,6 +31,9 @@ jobs:
           }
           if ($bad) { exit 1 }
 
+      - name: Every text is in English and in Polish
+        run: python tests/check_texts.py
+
       - name: Build macropad.exe
         shell: pwsh
         run: ./scripts/build.ps1
@@ -96,6 +99,10 @@ jobs:
         shell: pwsh
         run: ./scripts/render-check.ps1 -Exe "$PWD/dist/macropad.exe" -OutDir "$PWD/renders" -Golden "$env:RUNNER_TEMP/smoke"
 
+      - name: Render the pictures for both READMEs
+        shell: pwsh
+        run: ./scripts/render-docs.ps1 -Exe "$PWD/dist/macropad.exe" -OutDir "$PWD/renders/docs"
+
       - name: Compare the HUD renders with the baselines made on this runner
         # Baselines live in tests/golden-ci. Create them with the "goldens" workflow (Actions tab, Run workflow);
         # fonts and DPI of the runner differ from a dev machine, so tests/golden (local) is not used here.
@@ -152,5 +159,5 @@ jobs:
           ./scripts/winget-manifest.ps1 -Version $tag -Exe dist/macropad.exe -OutDir winget
           Compress-Archive winget/* winget-manifests.zip -Force
           gh release upload $tag `
-            dist/macropad.exe dist/macropad-setup.exe macropad.ahk profiles.ini ch57x-config.yaml `
+            dist/macropad.exe dist/macropad-setup.exe macropad.ahk profiles.ini profiles.en.ini ch57x-config.yaml `
             scripts/install.ps1 scripts/doctor.ps1 winget-manifests.zip --clobber

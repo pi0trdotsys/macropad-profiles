@@ -2,7 +2,7 @@
 
 [🇬🇧 English](configuration.md) · 🇵🇱 Polski
 
-Wszystkie ustawienia są w `profiles.ini`. Większość zmienisz w oknie **Settings…**, a plik możesz też edytować samodzielnie: **Tools → Edit profiles.ini** w menu. Program zauważa zapis pliku i go sprawdza. Gdy znajdzie błąd, pokazuje komunikat i zostaje przy poprzedniej wersji.
+Wszystkie ustawienia są w `profiles.ini`. Większość zmienisz w oknie **Ustawienia…**, a plik możesz też edytować samodzielnie: **Narzędzia → Edytuj profiles.ini** w menu. Program zauważa zapis pliku i go sprawdza. Gdy znajdzie błąd, pokazuje komunikat i zostaje przy poprzedniej wersji.
 
 Plik leży obok programu. Jeśli uruchomisz samo `macropad.exe`, utworzy ono plik w `%APPDATA%\MacroPad`.
 
@@ -21,6 +21,7 @@ HudIdleOpacity=55                       ; procent, dla ustawienia "pinned"
 HudInFullscreen=0                       ; 1 = pokazuj panel nad oknami pełnoekranowymi
 OverlayPos=bottom-right                 ; top-left | top-right | bottom-left | bottom-right
 AlbumArt=1                              ; 0 = bez okładki albumu
+Language=auto                           ; auto (jak Windows) | en | pl
 Theme=dark                              ; dark | light | glass | compact
 AccentSource=profile                    ; profile | app (ikona aktywnego programu) | wallpaper
 Sound=0                                 ; 1 = cichy dźwięk przy zmianie profilu lub trybu
@@ -95,10 +96,10 @@ Etykieta taka jak `[mic] Mute` rysuje ikonę nad tekstem. Możesz użyć: `mic` 
 
 Kliknij prawym przyciskiem ikonę obok zegara:
 
-- **Profile**, **Auto-switch by app** (podążanie za programami), **Start with Windows** (autostart) i **Settings…** (ustawienia)
-- **Look:** widoczność, motyw, rozmiar, kolor akcentu i **Reset position**, które przywraca panel do rogu ekranu. To samo robi kliknięcie panelu prawym przyciskiem.
-- **Tools:** eksport i import profilu, **Flash pad…** (wgranie klawiszy), **Diagnostic report…** (raport), **Button preview (debug)** (podgląd przycisków), **Edit profiles.ini** i **Check for updates** (aktualizacje)
-- **How it works…** (przewodnik), **Reload** (ponowne wczytanie) i **Exit** (wyjście)
+- **Profile**, **Zmieniaj profil razem z programem**, **Uruchamiaj z Windows** i **Ustawienia…**
+- **Wygląd:** widoczność, motyw, rozmiar, kolor akcentu, język i **Przywróć położenie**, które odkłada panel do rogu ekranu. To samo robi kliknięcie panelu prawym przyciskiem.
+- **Narzędzia:** eksport i import profilu, **Zaprogramuj pad…**, **Raport diagnostyczny…**, **Podgląd przycisków (diagnostyka)**, **Edytuj profiles.ini** i **Sprawdź aktualizacje**
+- **Jak to działa…** (przewodnik), **Uruchom ponownie** i **Zakończ**
 
 Gdy pad jest odłączony, ikona zmienia się w szary pierścień.
 
