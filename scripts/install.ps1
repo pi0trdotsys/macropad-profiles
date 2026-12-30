@@ -43,7 +43,7 @@ function Find-Ahk {
 }
 
 function Get-RepoFile([string]$name, [string]$dest) {
-    foreach ($dir in @($RepoRoot, (Join-Path $RepoRoot 'dist'), $Here)) {
+    foreach ($dir in @($RepoRoot, (Join-Path $RepoRoot 'dist'), (Join-Path $RepoRoot 'assets'), $Here)) {
         $src = Join-Path $dir $name
         if (Test-Path $src) { Copy-Item $src $dest -Force; return }
     }
@@ -113,6 +113,12 @@ if ((Test-Path $ini) -and -not $Force) {
     }
 }
 Act 'install ch57x-config.yaml' { Get-RepoFile 'ch57x-config.yaml' (Join-Path $InstallDir 'ch57x-config.yaml') }
+if (-not $Exe) {
+    Act 'install the icon' {
+        New-Item -ItemType Directory -Force (Join-Path $InstallDir 'assets') | Out-Null
+        try { Get-RepoFile 'macropad.ico' (Join-Path $InstallDir 'assets\macropad.ico') } catch { Info 'no icon in this release, skipping.' }
+    }
+}
 
 # ------------------------------------------------------------
 if (-not $SkipFlash) {
@@ -171,6 +177,8 @@ if (-not $NoAutostart) {
         $s.TargetPath = $target
         $s.Arguments = $args_
         $s.WorkingDirectory = $InstallDir
+        $ico = Join-Path $InstallDir 'assets\macropad.ico'
+        if (-not $Exe -and (Test-Path $ico)) { $s.IconLocation = $ico }
         $s.Save()
     }
 }

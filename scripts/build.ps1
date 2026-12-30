@@ -42,11 +42,12 @@ if (-not (Test-Path $base)) {
 }
 
 # --- Compile ---------------------------------------------------
+$icon = Join-Path $root 'assets\macropad.ico'
 $out = Join-Path $OutDir 'macropad.exe'
 if (Test-Path $out) { Remove-Item $out -Force }
 Write-Host 'Compiling...'
 $p = Start-Process $a2e -ArgumentList @('/in', "`"$(Join-Path $root 'macropad.ahk')`"",
-                                         '/out', "`"$out`"", '/base', "`"$base`"", '/silent', 'verbose') `
+                                         '/out', "`"$out`"", '/base', "`"$base`"", '/icon', "`"$icon`"", '/silent', 'verbose') `
     -Wait -PassThru -WindowStyle Hidden
 if (-not (Test-Path $out)) { throw "Ahk2Exe failed (exit $($p.ExitCode)); no exe produced." }
 
@@ -58,7 +59,7 @@ $setupSrc = Join-Path $root 'scripts\setup.build.ahk'
 $setupOut = Join-Path $OutDir 'macropad-setup.exe'
 if (Test-Path $setupOut) { Remove-Item $setupOut -Force }
 Write-Host 'Compiling the installer...'
-[void](Start-Process $a2e -ArgumentList @('/in', "`"$setupSrc`"", '/out', "`"$setupOut`"", '/base', "`"$base`"", '/silent', 'verbose') -Wait -PassThru -WindowStyle Hidden)
+[void](Start-Process $a2e -ArgumentList @('/in', "`"$setupSrc`"", '/out', "`"$setupOut`"", '/base', "`"$base`"", '/icon', "`"$icon`"", '/silent', 'verbose') -Wait -PassThru -WindowStyle Hidden)
 Remove-Item $setupSrc -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path $setupOut)) { throw 'Ahk2Exe failed for the installer.' }
 

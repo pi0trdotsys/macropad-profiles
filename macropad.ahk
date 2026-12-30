@@ -6,6 +6,8 @@ Persistent
 
 ; ============================================================
 ;  macropad-profiles
+;@Ahk2Exe-SetName MacroPad
+;@Ahk2Exe-SetDescription MacroPad profiles
 ;  Pad (see ch57x-config.yaml) sends plain F13-F18:
 ;    F13 K1   F14 K2   F15 K3   F16 knob left   F17 knob right   F18 knob press
 ;  This daemon maps them to actions defined in profiles.ini and shows a HUD.
@@ -2257,7 +2259,8 @@ SetAutostart(on) {
             if A_IsCompiled
                 FileCreateShortcut(A_ScriptFullPath, lnk, A_ScriptDir, "", "MacroPad profiles")
             else
-                FileCreateShortcut(A_AhkPath, lnk, A_ScriptDir, '"' A_ScriptFullPath '"', "MacroPad profiles")
+                FileCreateShortcut(A_AhkPath, lnk, A_ScriptDir, '"' A_ScriptFullPath '"', "MacroPad profiles"
+                    , FileExist(A_ScriptDir "\assets\macropad.ico") ? A_ScriptDir "\assets\macropad.ico" : "")
         } else if FileExist(lnk)
             FileDelete(lnk)
     } catch as e {
@@ -2581,13 +2584,16 @@ TrayIcon() {
     DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gr, "Int", 4)
     old := HudG
     HudG := gr
-    if (PadPresent = 0) {
-        StrokeCircle(0xFF8B949E, 3.5, 16, 16, 11)
-        GLine(0xFFF85149, 3.5, 7, 25, 25, 7)
-    } else {
-        FillCircle(Col(0xFF, AccentOf(Profile)), 16, 16, 13)
-        FillCircle(0xFF0D1117, 16, 16, 5.5)
-    }
+    ; the app icon in miniature (knob above three keys); the accent is the profile colour, grey without a pad
+    lit := (PadPresent = 0) ? 0xFF8B949E : Col(0xFF, AccentOf(Profile))
+    FillRound(0xFF161C27, 0, 0, 32, 32, 7)
+    StrokeArc(0x50FFFFFF, 3.8, 16, 11.5, 7.6, 135, 270)
+    StrokeArc(lit, 3.8, 16, 11.5, 7.6, 135, 200)
+    FillCircle(0xFFF0F4FA, 16, 11.5, 2.8)
+    for i, kx in [3, 12, 21]
+        FillRound(i = 2 ? lit : 0xFFE4E9F1, kx, 22, 8, 7, 2)
+    if (PadPresent = 0)
+        GLine(0xFFF85149, 3.5, 5, 27, 27, 5)
     HudG := old
     DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
     hicon := 0

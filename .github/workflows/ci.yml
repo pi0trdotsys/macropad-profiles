@@ -159,5 +159,5 @@ jobs:
           ./scripts/winget-manifest.ps1 -Version $tag -Exe dist/macropad.exe -OutDir winget
           Compress-Archive winget/* winget-manifests.zip -Force
           gh release upload $tag `
-            dist/macropad.exe dist/macropad-setup.exe macropad.ahk profiles.ini profiles.en.ini ch57x-config.yaml `
+            dist/macropad.exe dist/macropad-setup.exe macropad.ahk profiles.ini profiles.en.ini ch57x-config.yaml assets/macropad.ico `
             scripts/install.ps1 scripts/doctor.ps1 winget-manifests.zip --clobber
