@@ -138,6 +138,8 @@ HudBmp        := 0
 HudOldBmp     := 0
 HudG          := 0
 HudBits       := 0
+HudImg        := 0             ; GDI+ bitmap over the window's pixels
+BgCache       := Map()         ; ready-made backdrops (shadow, panel, colour wash): drawing them each frame stutters
 HudSW         := 0
 HudSH         := 0
 HudAlpha      := 0.0
@@ -1008,8 +1010,12 @@ HudInit(createWindow := true) {
 
 HudFreeSurface() {
     global HudHdc, HudBmp, HudOldBmp, HudG, HudBits
+    global HudImg
     if HudG
         DllCall("gdiplus\GdipDeleteGraphics", "Ptr", HudG)
+    if HudImg
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", HudImg)
+    HudImg := 0
     if HudHdc {
         DllCall("SelectObject", "Ptr", HudHdc, "Ptr", HudOldBmp)
         DllCall("DeleteObject", "Ptr", HudBmp)
@@ -1034,7 +1040,12 @@ HudEnsureSurface(w, h) {
     hbm := DllCall("CreateDIBSection", "Ptr", hdc, "Ptr", bi, "UInt", 0, "Ptr*", &bits, "Ptr", 0, "UInt", 0, "Ptr")
     old := DllCall("SelectObject", "Ptr", hdc, "Ptr", hbm, "Ptr")
     g := 0
-    DllCall("gdiplus\GdipCreateFromHDC", "Ptr", hdc, "Ptr*", &g)
+    ; draw straight into the DIB as premultiplied ARGB (what UpdateLayeredWindow wants): much faster than through the DC
+    global HudImg
+    img := 0
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", w, "Int", h, "Int", w * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &img)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", img, "Ptr*", &g)
+    HudImg := img
     DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", g, "Int", 4)
     DllCall("gdiplus\GdipSetTextRenderingHint", "Ptr", g, "Int", 4)
     HudHdc := hdc
@@ -1127,15 +1138,13 @@ PillGlow(x, y, w, h, r, accent, light) {
 }
 
 ; the open panel's backdrop: the profile (or cover) colour washes in from both sides, halos sit behind the profile
-; dot and the knob, and rings spread from the knob. k fades it (the staggered entry repaints it band by band).
-PanelGlow(x, y, w, h, r, accent, light, k := 1.0, band := "") {
+; dot and the knob, and rings spread from the knob.
+PanelGlow(x, y, w, h, r, accent, light) {
     s := HudScale
     none := accent & 0xFFFFFF
-    a := (v) => Round(v * k * (light ? 0.7 : 1))
-    if IsObject(band)
-        DllCall("gdiplus\GdipSetClipRect", "Ptr", HudG, "Float", band[1], "Float", band[2], "Float", band[3], "Float", band[4], "Int", 0)
+    a := (v) => Round(v * (light ? 0.7 : 1))
     path := RoundPath(x, y, w, h, r)
-    DllCall("gdiplus\GdipSetClipPath", "Ptr", HudG, "Ptr", path, "Int", IsObject(band) ? 1 : 0)
+    DllCall("gdiplus\GdipSetClipPath", "Ptr", HudG, "Ptr", path, "Int", 0)
     FillRoundGradH(Col(a(0x34), accent), none, x, y, w, h, r, x, x + w * 0.58)
     FillRoundGradH(none, Col(a(0x26), accent), x, y, w, h, r, x + w * 0.52, x + w)
     kx := x + 369 * s
@@ -1147,6 +1156,80 @@ PanelGlow(x, y, w, h, r, accent, light, k := 1.0, band := "") {
         StrokeCircle(Col(a(0x24 - i * 6), accent), 1.2 * s, kx, ky, rr * s)
     DllCall("gdiplus\GdipResetClip", "Ptr", HudG)
     DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+}
+
+; The backdrop of the open panel or of the pill, painted once and then copied: shadow, panel, colour wash.
+BgLayer(kind, pw, ph, accent) {
+    global HudG, BgCache
+    s := HudScale
+    M := 16 * s
+    key := kind "|" Round(pw) "|" Round(ph) "|" accent "|" Theme "|" s
+    if BgCache.Has(key)
+        return BgCache[key]
+    if (BgCache.Count >= 12) {
+        for k, old in BgCache
+            DllCall("gdiplus\GdipDisposeImage", "Ptr", old.img)
+        BgCache.Clear()
+    }
+    w := Ceil(pw + 2 * M)
+    h := Ceil(ph + 2 * M)
+    img := 0
+    g := 0
+    pix := Buffer(w * h * 4, 0)                  ; our own pixels, so that a frame can copy them in one go
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", w, "Int", h, "Int", w * 4, "Int", 0xE200B, "Ptr", pix, "Ptr*", &img)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", img, "Ptr*", &g)
+    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", g, "Int", 4)
+    surface := HudG
+    HudG := g
+    light := (Theme = "light")
+    panelC := light ? 0xF3F5F8 : (Theme = "glass" ? 0x0B0E13 : 0x11151B)
+    panelA := (Theme = "glass") ? 0xB0 : 0xF2
+    r := (kind = "pill") ? ph / 2 : 18 * s
+    Loop 8 {                                    ; shadow
+        grow := (9 - A_Index) * 1.6 * s
+        FillRound(Col(light ? 7 : 9, 0), M - grow, M - grow + 5 * s, pw + 2 * grow, ph + 2 * grow, r + grow)
+    }
+    gl := (Theme = "glass") ? 0.16 : (light ? 0.0 : 0.035)     ; a soft light from the top
+    FillRoundGrad(Col(panelA, Lerp(panelC, light ? 0x000000 : 0xFFFFFF, gl)), Col(panelA, panelC), M, M, pw, ph, r)
+    if (kind = "pill")
+        PillGlow(M, M, pw, ph, r, accent, light)
+    else
+        PanelGlow(M, M, pw, ph, r, accent, light)
+    if (Theme = "glass")
+        HLine(Col(0x50, 0xFFFFFF), 1 * s, M + r, M + pw - r, M + 1 * s)
+    HudG := surface
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g)
+    return BgCache[key] := { img: img, w: w, h: h, pix: pix }
+}
+
+; copy a backdrop into a rectangle of the surface (scaled while the panel is morphing), optionally faded
+BgDraw(layer, x, y, w, h, alpha := 1.0) {
+    x := Round(x)
+    y := Round(y)
+    ; same size, nothing underneath: plain memory copy (ten times faster than drawing the image)
+    if (alpha = 1 && HudBackdrop = 0 && Abs(w - layer.w) < 1.5 && Abs(h - layer.h) < 1.5 && x >= 0 && y >= 0) {
+        cw := Min(layer.w, HudSW - x)
+        ch := Min(layer.h, HudSH - y)
+        if (cw = HudSW && layer.w = HudSW)
+            DllCall("RtlMoveMemory", "Ptr", HudBits + y * HudSW * 4, "Ptr", layer.pix, "UPtr", cw * ch * 4)
+        else
+            Loop ch
+                DllCall("RtlMoveMemory", "Ptr", HudBits + ((y + A_Index - 1) * HudSW + x) * 4, "Ptr", layer.pix.Ptr + (A_Index - 1) * layer.w * 4, "UPtr", cw * 4)
+        return
+    }
+    attr := 0
+    if (alpha < 1) {
+        DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &attr)
+        m := Buffer(100, 0)
+        for i, v in [1, 1, 1, alpha, 1]
+            NumPut("Float", v, m, (i - 1) * 24)
+        DllCall("gdiplus\GdipSetImageAttributesColorMatrix", "Ptr", attr, "Int", 0, "Int", 1, "Ptr", m, "Ptr", 0, "Int", 0)
+    }
+    DllCall("gdiplus\GdipSetInterpolationMode", "Ptr", HudG, "Int", 5)      ; nearest: only seen for a moment, while morphing
+    DllCall("gdiplus\GdipDrawImageRectRectI", "Ptr", HudG, "Ptr", layer.img, "Int", x, "Int", y, "Int", Round(w), "Int", Round(h)
+        , "Int", 0, "Int", 0, "Int", layer.w, "Int", layer.h, "Int", 2, "Ptr", attr, "Ptr", 0, "Ptr", 0)
+    if attr
+        DllCall("gdiplus\GdipDisposeImageAttributes", "Ptr", attr)
 }
 
 HLine(argb, width, x1, x2, y) {
@@ -1405,20 +1488,9 @@ HudRender() {
     tdx := ox - M
     tdy := oy - M
 
-    ; shadow
-    Loop 8 {
-        grow := (9 - A_Index) * 1.6 * s
-        FillRound(Col(light ? 7 : 9, 0), ox - grow, oy - grow + 5 * s, PW + 2 * grow, PH + 2 * grow, r0 + grow)
-    }
-    ; panel
-    ; panel: a soft light from the top (strongest on the glass theme)
-    gl := (Theme = "glass") ? 0.16 : (light ? 0.0 : 0.035)
-    FillRoundGrad(Col(panelA, Lerp(panelC, white, gl)), Col(panelA, panelC), ox, oy, PW, PH, r0)
-    if !perm
-        PanelGlow(ox, oy, PW, PH, r0, accent, light)
-    if (Theme = "glass")
-        HLine(Col(0x50, 0xFFFFFF), 1 * s, ox + r0, ox + PW - r0, oy + 1 * s)
-
+    ; shadow + panel + colour wash, from the cache (stretched while morphing between panel and pill)
+    bg := (perm || mc >= 0.5) ? BgLayer("pill", Wp, Hp, accent) : BgLayer("full", Wf, Hf, accent)
+    BgDraw(bg, ox - M, oy - M, PW + 2 * M, PH + 2 * M)
     drawFull := !perm && mc < 0.55
     if drawFull {
     W := Wf
@@ -1635,8 +1707,9 @@ HudRender() {
             if (ea < 1) {               ; cover the band with plain backdrop, fading away
                 bx := M + 6 * s + tdx
                 byy := M + band[1] + tdy
-                FillRound(Col(Round(255 * (1 - ea)), panelC), bx, byy, W - 12 * s, band[2], 6 * s)
-                PanelGlow(ox, oy, PW, PH, r0, accent, light, 1 - ea, [bx, byy, W - 12 * s, band[2]])
+                DllCall("gdiplus\GdipSetClipRect", "Ptr", HudG, "Float", bx, "Float", byy, "Float", W - 12 * s, "Float", band[2], "Int", 0)
+                BgDraw(BgLayer("full", Wf, Hf, accent), ox - M, oy - M, PW + 2 * M, PH + 2 * M, 1 - ea)
+                DllCall("gdiplus\GdipResetClip", "Ptr", HudG)
             }
         }
     }
@@ -1659,7 +1732,6 @@ HudRender() {
         ; the pill is a mini pad: profile + what is happening, the three keys, the knob (volume ring / mode ring)
         W := Wp
         H := Hp
-        PillGlow(ox, oy, PW, PH, r0, accent, light)
         HudFrame(ox, oy, PW, PH, tdx, tdy)
         phits := []
         cy := M + H / 2
