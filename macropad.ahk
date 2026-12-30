@@ -1126,6 +1126,29 @@ PillGlow(x, y, w, h, r, accent, light) {
     }
 }
 
+; the open panel's backdrop: the profile (or cover) colour washes in from both sides, halos sit behind the profile
+; dot and the knob, and rings spread from the knob. k fades it (the staggered entry repaints it band by band).
+PanelGlow(x, y, w, h, r, accent, light, k := 1.0, band := "") {
+    s := HudScale
+    none := accent & 0xFFFFFF
+    a := (v) => Round(v * k * (light ? 0.7 : 1))
+    if IsObject(band)
+        DllCall("gdiplus\GdipSetClipRect", "Ptr", HudG, "Float", band[1], "Float", band[2], "Float", band[3], "Float", band[4], "Int", 0)
+    path := RoundPath(x, y, w, h, r)
+    DllCall("gdiplus\GdipSetClipPath", "Ptr", HudG, "Ptr", path, "Int", IsObject(band) ? 1 : 0)
+    FillRoundGradH(Col(a(0x34), accent), none, x, y, w, h, r, x, x + w * 0.58)
+    FillRoundGradH(none, Col(a(0x26), accent), x, y, w, h, r, x + w * 0.52, x + w)
+    kx := x + 369 * s
+    ky := y + 92 * s
+    for halo in [[x + 28 * s, y + 36 * s, 74 * s], [kx, ky, 92 * s]]
+        Loop 10
+            FillCircle(Col(a(0x05), accent), halo[1], halo[2], halo[3] * (1 - (A_Index - 1) / 10))
+    for i, rr in [64, 90, 122, 160]
+        StrokeCircle(Col(a(0x24 - i * 6), accent), 1.2 * s, kx, ky, rr * s)
+    DllCall("gdiplus\GdipResetClip", "Ptr", HudG)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+}
+
 HLine(argb, width, x1, x2, y) {
     pen := GPen(argb, width)
     DllCall("gdiplus\GdipDrawLine", "Ptr", HudG, "Ptr", pen, "Float", x1, "Float", y, "Float", x2, "Float", y)
@@ -1391,6 +1414,8 @@ HudRender() {
     ; panel: a soft light from the top (strongest on the glass theme)
     gl := (Theme = "glass") ? 0.16 : (light ? 0.0 : 0.035)
     FillRoundGrad(Col(panelA, Lerp(panelC, white, gl)), Col(panelA, panelC), ox, oy, PW, PH, r0)
+    if !perm
+        PanelGlow(ox, oy, PW, PH, r0, accent, light)
     if (Theme = "glass")
         HLine(Col(0x50, 0xFFFFFF), 1 * s, ox + r0, ox + PW - r0, oy + 1 * s)
 
@@ -1602,15 +1627,19 @@ HudRender() {
     sc := (PadPresent = 1) ? 0x3FB950 : (PadPresent = 0 ? 0xF85149 : muted)
     FillCircle(Col(0xFF, sc), M + 24 * s, py, 3.5 * s)
     GText(PadPresent = 1 ? "Pad" : (PadPresent = 0 ? Tr("Pad not found", "Brak pada") : "Pad ?"), M + 32 * s, py - 8 * s, 120 * s, 16 * s, 10.5 * s, Col(0xD0, PadPresent = 0 ? sc : muted), 0, 0, 1)
+    HudFrameEnd()
     et := A_TickCount - ExpandT
     if (!perm && et < 560) {            ; content arrives in three beats after the panel has grown
         for band in [[0, 56 * s, 0], [56 * s, 94 * s, 90], [150 * s, Hf - 150 * s, 180]] {
             ea := Min(1.0, Max(0.0, (et - band[3] - 60) / 200))
-            if (ea < 1)
-                FillRound(Col(Round(255 * (1 - ea)), panelC), M + 6 * s, M + band[1], W - 12 * s, band[2], 6 * s)
+            if (ea < 1) {               ; cover the band with plain backdrop, fading away
+                bx := M + 6 * s + tdx
+                byy := M + band[1] + tdy
+                FillRound(Col(Round(255 * (1 - ea)), panelC), bx, byy, W - 12 * s, band[2], 6 * s)
+                PanelGlow(ox, oy, PW, PH, r0, accent, light, 1 - ea, [bx, byy, W - 12 * s, band[2]])
+            }
         }
     }
-    HudFrameEnd()
     if (mc >= 0.5) {
         hits := []
     } else {
