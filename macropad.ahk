@@ -1097,6 +1097,35 @@ FillRoundGrad(argb1, argb2, x, y, w, h, r) {
     DllCall("gdiplus\GdipDeletePath", "Ptr", path)
 }
 
+; left-to-right gradient inside a rounded rectangle
+FillRoundGradH(argb1, argb2, x, y, w, h, r, gx1, gx2) {
+    path := RoundPath(x, y, w, h, r)
+    p1 := Buffer(8)
+    p2 := Buffer(8)
+    NumPut("Float", gx1, "Float", y, p1)
+    NumPut("Float", gx2, "Float", y, p2)
+    br := 0
+    DllCall("gdiplus\GdipCreateLineBrush", "Ptr", p1, "Ptr", p2, "UInt", argb1, "UInt", argb2, "Int", 3, "Ptr*", &br)   ; 3 = mirrored: no seam at the ends
+    DllCall("gdiplus\GdipFillPath", "Ptr", HudG, "Ptr", br, "Ptr", path)
+    DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+    DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+}
+
+; the pill's own backdrop: light in the profile (or cover) colour from both ends, halos behind the cover and the knob
+PillGlow(x, y, w, h, r, accent, light) {
+    s := HudScale
+    none := accent & 0xFFFFFF
+    FillRoundGradH(Col(light ? 0x34 : 0x46, accent), none, x, y, w, h, r, x, x + w * 0.62)
+    FillRoundGradH(none, Col(light ? 0x1C : 0x2C, accent), x, y, w, h, r, x + w * 0.62, x + w)
+    for hx in [x + 24 * s, x + w - 70 * s]                   ; soft halos: thin rings of low alpha add up to a glow
+        Loop 6
+            FillCircle(Col(light ? 0x07 : 0x0A, accent), hx, y + h / 2, h / 2 - (A_Index - 1) * 3.4 * s)
+    loop 3 {                                                  ; faint arcs spreading from the cover, like sound
+        rr := (26 + A_Index * 17) * s
+        StrokeArc(Col(0x26 - A_Index * 8, accent), 1.3 * s, x + 24 * s, y + h / 2, rr, -21, 42)
+    }
+}
+
 HLine(argb, width, x1, x2, y) {
     pen := GPen(argb, width)
     DllCall("gdiplus\GdipDrawLine", "Ptr", HudG, "Ptr", pen, "Float", x1, "Float", y, "Float", x2, "Float", y)
@@ -1601,6 +1630,7 @@ HudRender() {
         ; the pill is a mini pad: profile + what is happening, the three keys, the knob (volume ring / mode ring)
         W := Wp
         H := Hp
+        PillGlow(ox, oy, PW, PH, r0, accent, light)
         HudFrame(ox, oy, PW, PH, tdx, tdy)
         phits := []
         cy := M + H / 2
@@ -1615,7 +1645,7 @@ HudRender() {
         }
         GText(Profile, tx0, M + 7 * s, 140 * s, 22 * s, 14.5 * s * pz, Col(0xFF, ink), 0, 0, 1, UIFont(true))
         sub := ""
-        subCol := muted
+        subCol := Lerp(muted, ink, 0.55)         ; readable on the tinted backdrop
         if Shifted {
             sub := "SHIFT layer"
             subCol := Lerp(accent, white, 0.4)
